@@ -12,10 +12,14 @@ struct PromptPickerView: View {
     /// stack and just that PR (`scopeOverride`).
     let initialTarget: PromptTarget
     @ObservedObject var store: PromptTemplateStore
+    /// Reads `offerSessionContinuation` and the `session-reuse` flag for the "Continue
+    /// session" chip.
+    @ObservedObject var settings: MainlineSettings
     /// Drives which templates are suggested first (`PromptTarget.state`).
     let myLogin: String
-    /// The item to run, and the target as scoped when ↵ was pressed.
-    let onRun: (Item, PromptTarget) -> Void
+    /// The item to run, the target as scoped when ↵ was pressed, and the recorded session
+    /// id when "Continue session" was chosen (nil runs fresh, as before).
+    let onRun: (Item, PromptTarget, String?) -> Void
     let onClose: () -> Void
 
     enum Item: Identifiable {
@@ -61,10 +65,26 @@ struct PromptPickerView: View {
         return templates + [.custom(harnessKey: harness.key, label: harness.value.label, text: typed)]
     }
 
-    /// Harnesses the free-typed "Ask" row can use, in priority order.
-    private var askChoices: [String] { store.config.enabledHarnesses.map(\.key) }
+    /// The recorded session this PR can resume, when the `session-reuse` flag and
+    /// `offerSessionContinuation` both allow it. Read fresh each render — the registry is a
+    /// small file a capture hook outside Mainline may have just written, and this picker is
+    /// short-lived, so there is nothing to cache it against.
+    private var continueSession: (agent: String, sessionId: String)? {
+        PromptEngine.continueSession(
+            for: target,
+            enabled: FeatureFlagRegistry.sessionReuseEnabled && settings.offerSessionContinuation,
+            registry: SessionRegistry.load(), config: store.config)
+    }
 
-    /// The one ←/→ picked for the "Ask" row; the default (first enabled) until then.
+    /// Harnesses the free-typed "Ask" row can use, in priority order. "Continue session"
+    /// leads when a recorded session is available, so it is the default pick.
+    private var askChoices: [String] {
+        let keys = store.config.enabledHarnesses.map(\.key)
+        return continueSession != nil ? [PromptEngine.continueSessionHarnessKey] + keys : keys
+    }
+
+    /// The one ←/→ picked for the "Ask" row; the default (first enabled, i.e. "Continue
+    /// session" when present) until then.
     private var chosenAskHarness: String? {
         if let key = harnessChoice[Self.askChoiceKey], askChoices.contains(key) { return key }
         return askChoices.first
@@ -72,10 +92,12 @@ struct PromptPickerView: View {
 
     private static let askChoiceKey = "\u{0}ask"
 
-    /// Harnesses ←/→ can pick for a template row (never empty: a broken template shows its one).
+    /// Harnesses ←/→ can pick for a template row (never empty: a broken template shows its
+    /// one). "Continue session" leads when available, so it is the default pick.
     private func choices(_ t: PromptTemplate) -> [String] {
         let runnable = PromptEngine.runnableHarnesses(t, config: store.config)
-        return runnable.isEmpty ? [t.harness] : runnable
+        let base = runnable.isEmpty ? [t.harness] : runnable
+        return continueSession != nil ? [PromptEngine.continueSessionHarnessKey] + base : base
     }
 
     private func chosenHarness(_ t: PromptTemplate) -> String {
@@ -84,18 +106,26 @@ struct PromptPickerView: View {
         return all[0]
     }
 
-    /// The item as it will run: a template pinned to the harness chosen for it.
+    /// The item as it will run, and the session id to resume (nil runs fresh, as always).
     /// Both kinds read the harness from the live ←/→ choice, never from the row value: the
-    /// `rows` a ↵ handler captured can predate the keypress that changed it.
-    private func resolve(_ item: Item) -> Item {
+    /// `rows` a ↵ handler captured can predate the keypress that changed it. Picking
+    /// "Continue session" swaps in the recorded agent's own harness.
+    private func resolve(_ item: Item) -> (Item, resumeSessionId: String?) {
         switch item {
         case .template(let t, let reason):
-            return .template(t.resolved(for: chosenHarness(t)), reason: reason)
+            let chosen = chosenHarness(t)
+            if chosen == PromptEngine.continueSessionHarnessKey, let session = continueSession {
+                return (.template(t.resolved(for: session.agent), reason: reason), session.sessionId)
+            }
+            return (.template(t.resolved(for: chosen), reason: reason), nil)
         case .custom(let key, let label, let text):
-            let live = PromptEngine.askHarnessKey(picked: chosenAskHarness, row: key,
-                                                  enabled: store.config.enabledHarnesses.map(\.key))
-            guard live != key, let harness = store.config.harnesses[live] else { return item }
-            return .custom(harnessKey: live, label: harness.label, text: text)
+            let live = PromptEngine.askHarnessKey(picked: chosenAskHarness, row: key, enabled: askChoices)
+            if live == PromptEngine.continueSessionHarnessKey, let session = continueSession,
+               let harness = store.config.harnesses[session.agent] {
+                return (.custom(harnessKey: session.agent, label: harness.label, text: text), session.sessionId)
+            }
+            guard live != key, let harness = store.config.harnesses[live] else { return (item, nil) }
+            return (.custom(harnessKey: live, label: harness.label, text: text), nil)
         }
     }
 
@@ -138,7 +168,10 @@ struct PromptPickerView: View {
                                 row(item, isSelected: index == selected)
                                     .id(item.id)
                                     .contentShape(Rectangle())
-                                    .onTapGesture { onRun(resolve(item), target) }
+                                    .onTapGesture {
+                                        let (resolved, session) = resolve(item)
+                                        onRun(resolved, target, session)
+                                    }
                             }
                         }
                     }
@@ -220,7 +253,10 @@ struct PromptPickerView: View {
         var parts: [String] = []
         if let reason { parts.append("Suggested: \(reason)") }
         if t.checkout { parts.append("checks out the PR branch") }
-        return parts.isEmpty ? "Runs on \(harnessLabel(chosenHarness(t)))" : parts.joined(separator: " · ")
+        guard parts.isEmpty else { return parts.joined(separator: " · ") }
+        let chosen = chosenHarness(t)
+        return chosen == PromptEngine.continueSessionHarnessKey
+            ? "Continues the recorded session" : "Runs on \(harnessLabel(chosen))"
     }
 
     /// One chip per harness the template can run on; the chosen one is highlighted, so a
@@ -274,14 +310,16 @@ struct PromptPickerView: View {
     }
 
     private func harnessLabel(_ key: String) -> String {
-        store.config.harnesses[key]?.label ?? "\(key) (not configured)"
+        if key == PromptEngine.continueSessionHarnessKey { return "Continue session" }
+        return store.config.harnesses[key]?.label ?? "\(key) (not configured)"
     }
 
     // MARK: Actions + keys
 
     private func run(_ rows: [Item]) {
         guard rows.indices.contains(selected) else { return }
-        onRun(resolve(rows[selected]), target)
+        let (resolved, session) = resolve(rows[selected])
+        onRun(resolved, target, session)
     }
 
     /// What ←/→ cycle for `item`: its harness choices, the chosen one, and where the choice is

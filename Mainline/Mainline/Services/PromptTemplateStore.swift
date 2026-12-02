@@ -343,16 +343,20 @@ enum PromptLauncher {
     /// Runs `prompt` on `pr` with the harness. Returns a one-line summary for a toast.
     static func run(prompt: String, harnessKey: String, checkout: Bool, pr: PRSnapshot,
                     context: PromptContext? = nil, config: PromptConfig,
-                    terminal: PromptTerminal) throws -> String {
+                    terminal: PromptTerminal, resumeSessionId: String? = nil) throws -> String {
         try run(prompt: prompt, harnessKey: harnessKey, checkout: checkout, repo: pr.repoFullName,
-                context: context ?? PromptContext(pr: pr), config: config, terminal: terminal)
+                context: context ?? PromptContext(pr: pr), config: config, terminal: terminal,
+                resumeSessionId: resumeSessionId)
     }
 
     /// Runs `prompt` for something in `repo` (a PR or an issue): the repo picks the local clone
     /// and the `repoUrls` override. `context` is required here, since there is no PR to derive it from.
+    /// - Parameter resumeSessionId: continues a recorded session on `harnessKey` instead of
+    ///   starting fresh (see `PromptEngine.launch`); nil for every caller except a picker
+    ///   launch that resolved "Continue session".
     static func run(prompt: String, harnessKey: String, checkout: Bool, repo: String,
                     context: PromptContext, config: PromptConfig,
-                    terminal: PromptTerminal) throws -> String {
+                    terminal: PromptTerminal, resumeSessionId: String? = nil) throws -> String {
         // Only the entry that WINS for this harness (most specific, non-blank) can break the launch.
         let winner = config.matchingRepoUrls(forRepo: repo).last {
             !($0.overrides[harnessKey]?.trimmingCharacters(in: .whitespaces) ?? "").isEmpty
@@ -380,7 +384,8 @@ enum PromptLauncher {
 
         let launch = try PromptEngine.launch(
             prompt: prompt, harnessKey: harnessKey, config: config, context: context,
-            checkout: checkout, workingDirectory: localPath, promptFile: promptFile.path)
+            checkout: checkout, workingDirectory: localPath, promptFile: promptFile.path,
+            resumeSessionId: resumeSessionId)
 
         switch launch {
         case .web(let url):

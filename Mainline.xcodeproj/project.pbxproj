@@ -53,6 +53,7 @@
 		PC0000000000000000000B02 /* CommentTemplateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000000B02 /* CommentTemplateStore.swift */; };
 		PC0000000000000000000B03 /* CommentPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000000B03 /* CommentPickerView.swift */; };
 		PC0000000000000000000B04 /* CommentsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000000B04 /* CommentsSettingsView.swift */; };
+		PC000000000000000000SR01 /* SessionRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000SR01 /* SessionRegistry.swift */; };
 		PC00000000000000000B901 /* PRHookEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000B901 /* PRHookEngine.swift */; };
 		PC00000000000000000B902 /* PRHookRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000B902 /* PRHookRunner.swift */; };
 		PC000000000000000000A902 /* PromptTemplateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000A902 /* PromptTemplateStore.swift */; };
@@ -121,6 +122,7 @@
 		PF0000000000000000000B02 /* CommentTemplateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentTemplateStore.swift; sourceTree = "<group>"; };
 		PF0000000000000000000B03 /* CommentPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentPickerView.swift; sourceTree = "<group>"; };
 		PF0000000000000000000B04 /* CommentsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentsSettingsView.swift; sourceTree = "<group>"; };
+		PF000000000000000000SR01 /* SessionRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRegistry.swift; sourceTree = "<group>"; };
 		PF00000000000000000B901 /* PRHookEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PRHookEngine.swift; sourceTree = "<group>"; };
 		PF00000000000000000B902 /* PRHookRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PRHookRunner.swift; sourceTree = "<group>"; };
 		PF000000000000000000A902 /* PromptTemplateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptTemplateStore.swift; sourceTree = "<group>"; };
@@ -229,6 +231,7 @@
 				PX000000000000000000000A1 /* PRListExport.swift */,
 				PF0000000000000000000B01 /* CommentTemplate.swift */,
 				PF0000000000000000000B02 /* CommentTemplateStore.swift */,
+				PF000000000000000000SR01 /* SessionRegistry.swift */,
 				PF00000000000000000B901 /* PRHookEngine.swift */,
 				PF00000000000000000B902 /* PRHookRunner.swift */,
 				PF000000000000000000A902 /* PromptTemplateStore.swift */,
@@ -402,6 +405,7 @@
 				PC0000000000000000000B02 /* CommentTemplateStore.swift in Sources */,
 				PC0000000000000000000B03 /* CommentPickerView.swift in Sources */,
 				PC0000000000000000000B04 /* CommentsSettingsView.swift in Sources */,
+				PC000000000000000000SR01 /* SessionRegistry.swift in Sources */,
 				PC00000000000000000B901 /* PRHookEngine.swift in Sources */,
 				PC00000000000000000B902 /* PRHookRunner.swift in Sources */,
 				PC000000000000000000A902 /* PromptTemplateStore.swift in Sources */,

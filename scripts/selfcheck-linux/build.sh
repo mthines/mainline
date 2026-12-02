@@ -10,5 +10,6 @@ OUT="${TMPDIR:-/tmp}/mainline-selfcheck"
   "$S/Services/PRHookEngine.swift" "$S/Services/IssueDiffEngine.swift" "$S/Models/IssueSnapshot.swift" \
   "$S/Models/PRSnapshot.swift" "$S/Services/PromptTemplate.swift" "$S/Services/CommentTemplate.swift" \
   "$S/Models/AttentionPolicy.swift" "$S/Services/PRListExport.swift" "$S/Services/StackEngine.swift" \
+  "$S/Services/SessionRegistry.swift" \
   "$S"/Services/FeatureFlags/*.swift "$H/stubs.swift" "$H/main.swift"
 "$OUT"

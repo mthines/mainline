@@ -22,6 +22,7 @@ struct PromptsSettingsView: View {
     }
 
     private var hookEditor: Bool { FeatureFlagRegistry.hookEditorEnabled }
+    private var sessionReuse: Bool { FeatureFlagRegistry.sessionReuseEnabled }
 
     var body: some View {
         Section("How it works") {
@@ -42,6 +43,8 @@ struct PromptsSettingsView: View {
             Label("Web harnesses always open in your browser.", systemImage: "info.circle")
                 .font(.caption).foregroundStyle(.secondary)
         }
+
+        if sessionReuse { sessionReuseSection }
 
         hooksSection
 
@@ -172,6 +175,18 @@ struct PromptsSettingsView: View {
 
     @ViewBuilder private var hooksSection: some View {
         if hookEditor { editableHooksSection } else { classicHooksSection }
+    }
+
+    /// Flag `session-reuse`: whether a PR with a recorded Claude Code / Amp session offers
+    /// "Continue session" in the Run Prompt picker, preselected over a fresh session.
+    private var sessionReuseSection: some View {
+        Section("Session reuse") {
+            Toggle("Offer \"Continue session\" when one was recorded", isOn: $settings.offerSessionContinuation)
+            Label("When a PR was opened from a Claude Code or Amp session (via a capture hook — see docs/agents.md), the Run Prompt picker offers resuming it, preselected. Off behaves as if no session were ever recorded.",
+                  systemImage: "info.circle")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     /// Flag `hook-editor`: a switch and a sentence per hook, an Edit… sheet, no read-only trigger captions.

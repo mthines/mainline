@@ -830,6 +830,9 @@ final class MainlineSettings: ObservableObject {
         static let reviewNotReadyOnMyApproval       = "reviewNotReadyOnMyApproval"
         // PRs you committed to but did not open (e.g. a bot opened them for you)
         static let committedPRPlacement  = "committedPRPlacement"
+        /// Whether the Run Prompt picker offers "Continue session" for a PR with a
+        /// recorded session (feature flag `session-reuse` also gates this). Default ON.
+        static let offerSessionContinuation = "offerSessionContinuation"
         static let committedPRBotAuthors = "committedPRBotAuthors"
         static let discoverFocusAuthorPRs = "discoverFocusAuthorPRs"
         static let teamRosters = "teamRosters"
@@ -1336,6 +1339,14 @@ final class MainlineSettings: ObservableObject {
     /// `CommittedPRPlacement`). Default `.yourPRs`.
     @Published var committedPRPlacement: CommittedPRPlacement {
         didSet { defaults.set(committedPRPlacement.rawValue, forKey: Keys.committedPRPlacement) }
+    }
+
+    /// Whether a PR with a recorded session (a Claude Code / Amp capture hook ran `gh pr
+    /// create` for it) offers "Continue session" in the Run Prompt picker, preselected.
+    /// OFF hides it — the picker behaves as if no session were ever recorded, i.e. always
+    /// fresh. Default ON. Also gated by the `session-reuse` feature flag.
+    @Published var offerSessionContinuation: Bool {
+        didSet { defaults.set(offerSessionContinuation, forKey: Keys.offerSessionContinuation) }
     }
 
     /// Bots that open PRs on your behalf (e.g. `dash0-dev[bot]`). GitHub search has
@@ -1847,6 +1858,10 @@ final class MainlineSettings: ObservableObject {
             ? true
             : defaults.bool(forKey: Keys.muteBotAuthors)
         botAllowList       = defaults.stringArray(forKey: Keys.botAllowList) ?? []
+        // Offer "Continue session" in the Run Prompt picker — default ON
+        offerSessionContinuation = defaults.object(forKey: Keys.offerSessionContinuation) == nil
+            ? true
+            : defaults.bool(forKey: Keys.offerSessionContinuation)
         committedPRPlacement = defaults.string(forKey: Keys.committedPRPlacement)
             .flatMap { CommittedPRPlacement(rawValue: $0) } ?? .yourPRs
         committedPRBotAuthors = defaults.stringArray(forKey: Keys.committedPRBotAuthors) ?? []

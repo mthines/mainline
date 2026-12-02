@@ -56,6 +56,37 @@ scope: acme/*
 
 See [Settings → Comments](./settings.md#comments) for `when:`, `priority:` and the placeholders.
 
+## Session reuse
+
+When a PR is opened from a Claude Code session or an Amp thread, Mainline can continue
+that same session the next time you run a prompt on it, instead of always starting a
+fresh one.
+
+- **Behind a feature flag:** turn on `session-reuse` in Settings → Developer, then turn on
+  **Offer "Continue session" when one was recorded** in Settings → Prompts (on by
+  default once the flag is on). Off, Mainline behaves exactly as it always has.
+- **Capture:** a small hook you install once into Claude Code and/or Amp detects `gh pr
+  create` in a shell command, parses the PR it opened, and records which session created
+  it — see [`hooks/README.md`](../hooks/README.md) for the two installers and how to set
+  them up by hand. Support is Claude Code and Amp only.
+- **Storage:** local only, in `~/.config/mainline/sessions.json`, keyed by `owner/repo#number`
+  with the recorded agent and session ID. Nothing is ever written into the PR itself —
+  no comment, no body edit.
+- **Resume:** the Run Prompt picker (`A`, or right-click → Run Prompt) shows an extra
+  **Continue session** option at the top when a PR has a recorded, still-usable session,
+  preselected over starting fresh. Picking any other harness still starts a fresh
+  session, as before. Resuming runs `claude --resume <id>` for Claude Code, or `amp
+  threads continue <id>` for Amp (both configurable in `config.json`, like any other
+  harness — see `resumeCommand` below). If the recorded harness is gone, disabled, or has
+  no working resume command, "Continue session" simply isn't offered, and the picker
+  behaves as if there were no recorded session.
+- **`resumeCommand`:** a harness in `config.json` can set `resumeCommand` alongside
+  `command`/`url`, with `{{session}}` for the recorded session or thread ID (in addition
+  to the usual `{{pr.*}}` and `{{prompt}}` placeholders). The harness's own key (`claude`,
+  `amp`, …) is also what the capture hooks record as the session's agent — rename a
+  harness and resume stops finding it until you rename it back or add a second entry
+  under the new key.
+
 ## Set up your own
 
 1. Open **Settings → Prompts** or **Settings → Comments** and click **New**, or drop a `.md` file into the folder.

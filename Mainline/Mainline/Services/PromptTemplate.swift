@@ -95,11 +95,24 @@ struct HarnessConfig: Codable, Equatable {
     var url: String?
     /// `false` hides the harness everywhere and refuses to run it. Absent = enabled.
     var enabled: Bool?
+    /// Continues a previously recorded session instead of starting fresh — same shape as
+    /// `command`/`url` (must contain `{{prompt}}`), plus `{{session}}` for the recorded
+    /// session/thread ID. Used only when the user picks "Continue session" in the Run
+    /// Prompt picker (feature flag `session-reuse`); absent means this harness can't resume,
+    /// so the picker never offers it for a PR whose recorded agent is this harness.
+    var resumeCommand: String?
 
     var isEnabled: Bool { enabled != false }
     var isWeb: Bool { url != nil }
     /// The string the `{{prompt}}` placeholder lives in.
     var target: String { url ?? command ?? "" }
+    /// `resumeCommand`, when it is set, non-blank, and carries both `{{prompt}}` and
+    /// `{{session}}` — the two placeholders a resume launch fills.
+    var validResumeCommand: String? {
+        guard let raw = resumeCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              raw.contains(PromptEngine.promptToken), raw.contains(PromptEngine.sessionToken) else { return nil }
+        return raw
+    }
 }
 
 /// `~/.config/mainline/config.json`.
@@ -147,12 +160,18 @@ struct PromptConfig: Codable, Equatable {
         repos: [:],
         harnesses: [
             // Development: runs in your terminal, in the repo's local clone.
-            "claude": HarnessConfig(label: "Claude Code", command: "claude {{prompt}}", url: nil),
+            "claude": HarnessConfig(label: "Claude Code", command: "claude {{prompt}}", url: nil,
+                                    resumeCommand: "claude --resume {{session}} {{prompt}}"),
+            // Amp: piped stdin becomes the first message in Amp's interactive CLI; `threads
+            // continue` resumes a thread's own conversation the same way. Best-effort default —
+            // it's a plain string here, fully editable if Amp's CLI changes.
+            "amp": HarnessConfig(label: "Amp", command: "echo {{prompt}} | amp", url: nil,
+                                 resumeCommand: "echo {{prompt}} | amp threads continue {{session}}"),
             // Analysing telemetry and verifying previews: opens in the browser.
             "agent0": HarnessConfig(label: "Agent0", command: nil,
                                     url: "https://app.dash0.com/goto/agent0?auto_submit=true&initial_prompt={{prompt}}"),
         ],
-        order: ["claude", "agent0"]
+        order: ["claude", "amp", "agent0"]
     )
 
     /// ALL harnesses (enabled or not) in priority order: `order` first, then the rest by label.
@@ -289,6 +308,13 @@ struct PromptTarget: Equatable {
     var count: Int { isIssue ? issues.count : prs.count }
     /// Bounded telemetry vocabulary: a section is a group, a merge-ordered chain is a stack.
     var telemetryScope: String { isGroup ? "group" : isStack ? "stack" : "single" }
+
+    /// The one PR a recorded session can resume for: not an issue, not a stack or a section
+    /// group — a registry entry is keyed to one PR, which has no meaning for several at once.
+    var resumableRepoNumber: (repo: String, number: Int)? {
+        guard !isIssue, !isGroup, prs.count == 1 else { return nil }
+        return (prs[0].repoFullName, prs[0].number)
+    }
 
     var context: PromptContext {
         if isIssue {
@@ -587,6 +613,15 @@ enum PromptLaunch: Equatable {
 
 enum PromptEngine {
     static let promptToken = "{{prompt}}"
+    /// Fills with the recorded session/thread ID in a harness's `resumeCommand`, exactly
+    /// like `{{pr.*}}` placeholders — present in `context.values` only while resolving a
+    /// resume launch (`launch(…, resumeSessionId:)`), never while rendering a template body.
+    static let sessionToken = "{{session}}"
+    /// Pseudo harness key the Run Prompt picker shows as "Continue session" when a PR has a
+    /// recorded, resumable session. Never a real entry in `PromptConfig.harnesses`: resolving
+    /// it (`continueSession(for:enabled:registry:config:)`) swaps it for the recorded agent's
+    /// real harness key before anything validates or launches it.
+    static let continueSessionHarnessKey = "__mainline_continue_session__"
 
     // MARK: Parse / serialize
 
@@ -832,6 +867,22 @@ enum PromptEngine {
         return row
     }
 
+    /// The recorded session `target` can resume, when `enabled` (the `session-reuse` flag
+    /// AND `settings.offerSessionContinuation`), a registry entry exists for its one PR, and
+    /// that entry's agent is still a configured, enabled harness with a `validResumeCommand`.
+    /// Both the picker (show the "Continue session" chip, and preselect it) and the launch
+    /// path (resolve `continueSessionHarnessKey`) call this, so they can never disagree about
+    /// whether a PR has a usable recorded session.
+    static func continueSession(for target: PromptTarget, enabled: Bool, registry: SessionRegistry,
+                                config: PromptConfig) -> (agent: String, sessionId: String)? {
+        guard enabled, let (repo, number) = target.resumableRepoNumber,
+              let entry = registry.entry(repo: repo, number: number),
+              let harness = config.harnesses[entry.agent], harness.isEnabled,
+              harness.validResumeCommand != nil
+        else { return nil }
+        return (entry.agent, entry.sessionId)
+    }
+
     /// `validate` minus what must not stop a run: a bad `when:` only affects suggestions.
     static func blockingErrors(_ template: PromptTemplate, config: PromptConfig) -> [PromptError] {
         validate(template, config: config).filter {
@@ -964,20 +1015,35 @@ enum PromptEngine {
     ///   - promptFile: where the launcher will write `prompt` so a CLI harness reads it
     ///     via `"$(cat …)"` — no quoting of arbitrary text into the command line.
     ///   - workingDirectory: nil starts in the user's home directory.
+    ///   - resumeSessionId: continues a recorded session instead of starting fresh, using
+    ///     `harness.resumeCommand` with `{{session}}` filled in. A harness with no
+    ///     `validResumeCommand` just runs fresh — the caller already decided whether to
+    ///     offer resume at all (`PromptEngine.continueSession`), so this never errors here.
     static func launch(prompt: String, harnessKey: String, config: PromptConfig,
                        context: PromptContext, checkout: Bool,
-                       workingDirectory: String?, promptFile: String) throws -> PromptLaunch {
+                       workingDirectory: String?, promptFile: String,
+                       resumeSessionId: String? = nil) throws -> PromptLaunch {
         if let error = validate(harnessKey: harnessKey, config: config).first { throw error }
         let harness = config.harnesses[harnessKey]!
 
-        if let urlTemplate = harness.url {
+        var context = context
+        let resumeTarget: String?
+        if let resumeSessionId, let valid = harness.validResumeCommand {
+            context.values["session"] = resumeSessionId
+            resumeTarget = valid
+        } else {
+            resumeTarget = nil
+        }
+
+        if harness.isWeb {
+            let urlTemplate = resumeTarget ?? harness.url ?? ""
             let filled = try substitute(urlTemplate, context: context,
                                         prompt: percentEncode(prompt), transform: percentEncode)
             guard let url = URL(string: filled) else { throw PromptError.harnessHasNoTarget(harnessKey) }
             return .web(url)
         }
 
-        let command = try substitute(harness.command ?? "", context: context,
+        let command = try substitute(resumeTarget ?? harness.command ?? "", context: context,
                                      prompt: "\"$(cat \(shellQuote(promptFile)))\"", transform: shellQuote)
 
         var lines = ["#!/bin/zsh -il"]
@@ -1462,17 +1528,19 @@ enum PromptTemplateChecks {
         assert(PromptEngine.parse(fileName: "q.md", text: PromptEngine.serialize(tpl0))?.priority == 0, "default priority 0")
 
         // Harness priority + enable/disable.
-        assert(cfg.orderedHarnesses.map(\.key) == ["claude", "agent0"], "default priority: Claude Code, then Agent0")
+        assert(cfg.orderedHarnesses.map(\.key) == ["claude", "amp", "agent0"], "default priority: Claude Code, then Amp, then Agent0")
         var custom = cfg
         custom.harnesses["zed"] = HarnessConfig(label: "Zed", command: "zed {{prompt}}", url: nil)
         custom.harnesses["aaa"] = HarnessConfig(label: "Aaa", command: "aaa {{prompt}}", url: nil)
         assert(Array(custom.orderedHarnesses.map(\.key).suffix(2)) == ["aaa", "zed"], "unlisted harnesses follow, by label")
+        // custom's order is ["claude", "amp", "agent0", "aaa", "zed"]; "agent0" (index 2)
+        // moves up one slot, past "amp".
         let promoted = custom.moving("agent0", by: -1)
-        assert(promoted.orderedHarnesses.first?.key == "agent0", "move to the top")
-        assert(promoted.moving("agent0", by: -1) == promoted, "no-op at the top")
-        assert(cfg.moving("claude", by: 1).order == ["agent0", "claude"], "move down swaps with its neighbour")
+        assert(promoted.orderedHarnesses.map(\.key) == ["claude", "agent0", "amp", "aaa", "zed"], "move up one slot")
+        assert(custom.moving("claude", by: -1) == custom, "no-op at the top")
+        assert(cfg.moving("claude", by: 1).order == ["amp", "claude", "agent0"], "move down swaps with its neighbour")
         let off = cfg.settingEnabled("claude", false)
-        assert(off.enabledHarnesses.first?.key == "agent0", "disabled harness drops out; next is the default")
+        assert(off.enabledHarnesses.first?.key == "amp", "disabled harness drops out; next is the default")
         assert(off.orderedHarnesses.first?.key == "claude", "…but stays listed for Settings")
         assert(PromptEngine.validate(harnessKey: "claude", config: off) == [.harnessDisabled("claude")], "disabled harness refuses to run")
         assert(off.settingEnabled("claude", true) == cfg, "re-enabling restores the exact config")
