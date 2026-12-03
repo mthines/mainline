@@ -111,26 +111,10 @@ enum SessionRegistryChecks {
         assert(big.entry(repo: "acme/widgets", number: 0) == nil, "drops the oldest entry")
         assert(big.entry(repo: "acme/widgets", number: SessionRegistry.maxEntries + 9) != nil, "keeps the newest entry")
 
-        let round = try? JSONDecoder.sessionRegistryForTest.decode(SessionRegistry.self, from: JSONEncoder.sessionRegistryForTest.encode(registry))
+        let round = try? JSONDecoder.sessionRegistry.decode(SessionRegistry.self, from: JSONEncoder.sessionRegistry.encode(registry))
         assert(round == registry, "round-trips through JSON")
 
         print("SESSION REGISTRY CHECKS OK")
     }
-}
-
-private extension JSONDecoder {
-    static let sessionRegistryForTest: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }()
-}
-
-private extension JSONEncoder {
-    static let sessionRegistryForTest: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return encoder
-    }()
 }
 #endif
