@@ -181,7 +181,10 @@ struct PromptsSettingsView: View {
                   systemImage: "info.circle")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Divider()
+            // No Divider() here: a Section already draws its own separators between rows, so a
+            // bare Divider() as a direct Section child renders as its own near-empty row (a
+            // blank row with just the divider line at its left edge) between this label and the
+            // first HookAgent row below.
             ForEach(HookAgent.allCases) { agent in
                 hookInstallRow(agent)
             }
