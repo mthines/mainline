@@ -166,7 +166,7 @@ private actor AmpPathCache {
         if let result {
             found = result
         } else {
-            lastMiss = (reason, Date())
+            lastMiss = (reason ?? "amp not found", Date())
         }
         return (result, reason)
     }
@@ -176,7 +176,7 @@ private actor AmpPathCache {
     /// are checked before falling back to asking a login shell directly. `~/.local/bin` is
     /// where `pip install --user`, `pipx`, and several other installers put their binaries,
     /// and is a common place for a user's own symlink to `amp` too.
-    nonisolated private static func resolveAmpPath() -> (path: String?, reason: String) {
+    nonisolated private static func resolveAmpPath() -> (path: String?, reason: String?) {
         let candidates = [
             "\(NSHomeDirectory())/.amp/bin/amp",
             "\(NSHomeDirectory())/.local/bin/amp",
@@ -184,7 +184,7 @@ private actor AmpPathCache {
             "/usr/local/bin/amp",
         ]
         if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
-            return (found, "")
+            return (found, nil)
         }
 
         let which = Process()
@@ -211,6 +211,6 @@ private actor AmpPathCache {
         let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard let out, !out.isEmpty else { return (nil, "amp not found on PATH") }
-        return (out, "")
+        return (out, nil)
     }
 }
