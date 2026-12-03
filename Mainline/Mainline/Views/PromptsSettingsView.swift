@@ -177,7 +177,7 @@ struct PromptsSettingsView: View {
     private var sessionReuseSection: some View {
         Section("Session reuse") {
             Toggle("Offer \"Continue session\" when one was recorded", isOn: $settings.offerSessionContinuation)
-            Label("When a PR was opened from a Claude Code or Amp session (via a capture hook — see docs/agents.md), the Run Prompt picker offers resuming it, preselected. Off behaves as if no session were ever recorded.",
+            Label("When a PR was opened from a Claude Code or Amp session, the Run Prompt picker offers resuming it, preselected. For Amp this asks Amp directly which thread opened the PR — works for cloud orbs too, no hook needed. For Claude Code, and as an Amp fallback, it reads a local capture hook's record (see docs/agents.md). Off behaves as if no session were ever recorded.",
                   systemImage: "info.circle")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -248,8 +248,8 @@ struct PromptsSettingsView: View {
         case .amp:
             let path = HookInstaller.ampPluginDestination.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
             switch status {
-            case .notInstalled: return "Records which Amp thread opened a PR, as a personal plugin on tool.result. Installs to \(path)."
-            case .installed: return "Installed at \(path)."
+            case .notInstalled: return "Optional fallback — Mainline already asks Amp which thread opened a PR, wherever it ran. Install this only if that lookup can't answer here (offline, amp not installed). Installs to \(path)."
+            case .installed: return "Installed at \(path) — used only when the live Amp thread lookup finds nothing."
             case .outdated: return "\(path) is out of date — Update brings it current."
             }
         }

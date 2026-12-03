@@ -6,6 +6,16 @@ Record which Claude Code session or Amp thread opened a PR, so Mainline can offe
 write, and what they don't do (they never touch the PR itself — the registry is a local
 file only).
 
+**Amp no longer needs this hook for "Continue session" to work.** Mainline now asks Amp
+directly which thread opened or is working a PR (`amp threads search "pr:<n>
+repo:<owner>/<repo>"`), which finds a thread whatever machine it ran on — including a cloud
+orb, where this plugin never runs because the orb's disk isn't this Mac's. That live lookup
+is the primary source for Amp; the Amp hook below is now only a **fallback**, used when the
+lookup can't answer (`amp` isn't installed or signed in on this Mac, you're offline, or Amp
+genuinely has no thread linked to the PR). Most people can skip installing it. **Claude
+Code has no such lookup** — a Claude Code session is never visible to Amp — so its hook is
+still the only way "Continue session" works for Claude Code.
+
 Both hooks write the same file, `~/.config/mainline/sessions.json`, keyed by
 `owner/repo#number` (lowercased), with the recorded agent (`claude` or `amp`) and session
 ID. Both write it atomically (temp file + rename), so they can run concurrently without
@@ -52,7 +62,7 @@ it with whatever's already there — don't replace the whole `"hooks"` object):
 }
 ```
 
-## Amp
+## Amp (optional — a fallback for the live thread lookup)
 
 ```bash
 hooks/amp/install-amp-plugin.sh
@@ -65,6 +75,11 @@ plugin (so it runs for every repo you work in, not just one project). Run
 The plugin listens for a `tool.result` event whose shell command contained `gh pr create`
 and succeeded, extracts the PR URL from the tool's output, and records the current
 thread's ID. It's a quiet background capture: no UI, no messages in the thread transcript.
+
+Install it only if you want "Continue session" to keep working on an Amp PR when the live
+lookup can't answer — for example if this Mac often has no network, or no signed-in `amp`
+CLI. The recorded entry is only ever used as a fallback: a live thread link from `amp
+threads search` always wins when one is found (see the note above).
 
 ## Uninstalling
 
