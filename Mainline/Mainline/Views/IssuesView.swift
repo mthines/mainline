@@ -64,8 +64,7 @@ struct KeyboardLegend: View {
         let focus = settings.selectedTab == .issues ? store.issues : store.deck
         let hints = KeyHints.hints(for: focus, tab: settings.selectedTab,
                                    writeActionsEnabled: settings.writeActionsEnabled,
-                                   bindings: settings.shortcutBindings,
-                                   issuePromptsEnabled: FeatureFlagRegistry.issuePromptsEnabled)
+                                   bindings: settings.shortcutBindings)
         HStack(spacing: 0) {
             Text(hints.map(\.text).joined(separator: "   ·   "))
                 .font(.caption2)
@@ -255,11 +254,9 @@ struct IssueRowView: View {
         Divider()
         Button("Copy link") { Self.copyLink(issue) }
             .menuShortcut(.copyLink, settings)
-        if FeatureFlagRegistry.issuePromptsEnabled {
-            Divider()
-            PromptSubmenu(manager: manager, myLogin: settings.githubUsername,
-                          target: PromptTarget(issues: [issue]), title: "Run Prompt")
-        }
+        Divider()
+        PromptSubmenu(manager: manager, myLogin: settings.githubUsername,
+                      target: PromptTarget(issues: [issue]), title: "Run Prompt")
     }
 
     static func copyLink(_ issue: IssueSnapshot) {
@@ -407,7 +404,7 @@ struct IssuesView: View {
         let issue = order[selectedIndex]
         let store = manager.issueStore
 
-        if match(.runPrompt), FeatureFlagRegistry.issuePromptsEnabled {
+        if match(.runPrompt) {
             manager.promptPickerTarget = PromptTarget(issues: [issue])
             return nil
         }
@@ -463,7 +460,7 @@ struct IssuesView: View {
     @ViewBuilder
     private func sectionMenu(_ title: String, _ items: [IssueSnapshot]) -> some View {
         Button("Copy Issue List (\(items.count))") { copyList(title, items) }
-        if FeatureFlagRegistry.issuePromptsEnabled, !items.isEmpty {
+        if !items.isEmpty {
             PromptSubmenu(manager: manager, myLogin: settings.githubUsername,
                           target: PromptTarget(issues: items, isGroup: true),
                           title: "Run Prompt on \(title) (\(items.count))")

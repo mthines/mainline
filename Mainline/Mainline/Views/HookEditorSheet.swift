@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// The Settings sheet that edits one prompt template or hook (flag `hook-editor`).
+/// The Settings sheet that edits one prompt template or hook.
 ///
 /// It opens small: a name, WHEN it runs, WHICH PRs, and the prompt. Repos, guard, harness and
 /// priority fold into "Advanced", each closed group showing a one-line summary. All logic that is not
@@ -31,8 +31,6 @@ struct HookEditorSheet: View {
         self.onClose = onClose
     }
 
-    private var issueHooks: Bool { FeatureFlagRegistry.issueHooksEnabled }
-    private var checkHooks: Bool { FeatureFlagRegistry.checkHooksEnabled }
     private var hasHookConfig: Bool { !draft.on.trimmingCharacters(in: .whitespaces).isEmpty || !draft.hookEnabled }
     private var isHook: Bool { isHookMode || hasHookConfig }
     private var harnessLabel: String { store.config.harnesses[draft.harness]?.label ?? draft.harness }
@@ -91,9 +89,9 @@ struct HookEditorSheet: View {
 
     private var rows: [HookTriggerRow] {
         switch draft.subject {
-        case .prs: return PRHookEngine.prTriggerRows(checks: checkHooks)
+        case .prs: return PRHookEngine.prTriggerRows
         case .issues: return PRHookEngine.issueTriggerRows
-        case .both: return PRHookEngine.prTriggerRows(checks: checkHooks) + PRHookEngine.issueTriggerRows
+        case .both: return PRHookEngine.prTriggerRows + PRHookEngine.issueTriggerRows
         }
     }
 
@@ -125,14 +123,12 @@ struct HookEditorSheet: View {
             HStack {
                 Text("When").font(.headline)
                 Spacer()
-                if issueHooks {
-                    Picker("About", selection: subjectBinding) {
-                        Text("Pull requests").tag(PromptSubject.prs)
-                        Text("Issues").tag(PromptSubject.issues)
-                        if draft.subject == .both { Text("Both").tag(PromptSubject.both) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 220)
+                Picker("About", selection: subjectBinding) {
+                    Text("Pull requests").tag(PromptSubject.prs)
+                    Text("Issues").tag(PromptSubject.issues)
+                    if draft.subject == .both { Text("Both").tag(PromptSubject.both) }
                 }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 220)
             }
             ForEach(rows, id: \.title) { row in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -365,7 +361,7 @@ struct HookEditorSheet: View {
 
     private var problems: [String] {
         var out = PromptEngine.validate(draft, config: store.config).map(\.localizedDescription)
-        if isHook { out += PRHookEngine.problems(draft, issues: issueHooks, checks: checkHooks) }
+        if isHook { out += PRHookEngine.problems(draft) }
         return out
     }
 

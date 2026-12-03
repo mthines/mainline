@@ -212,7 +212,7 @@ final class IssueStore: ObservableObject {
             markUnread(transitions.filter { settings.level(for: $0.event) != .off }.map { $0.issue.nodeId })
             let armed = issueHooksArmed
             issueHooksArmed = true
-            if armed, FeatureFlagRegistry.issueHooksEnabled {
+            if armed {
                 await postHookEvents(previous: previousBaseline, next: next, transitions: transitions,
                                      knownStates: vettedStates, myLogin: myLogin, client: client, token: token)
             }

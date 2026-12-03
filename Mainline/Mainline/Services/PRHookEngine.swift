@@ -41,7 +41,7 @@ struct HookEvent: Equatable {
     var byViewer = false
 }
 
-/// A change to ONE named CI check on a PR (flag `check-hooks`). Kept apart from `HookTrigger`
+/// A change to ONE named CI check on a PR. Kept apart from `HookTrigger`
 /// so a hook on a check never changes how the rollup triggers (`ci-failed`) behave.
 enum CheckHookTrigger: String, CaseIterable {
     case checkFailed = "check-failed"
@@ -73,7 +73,7 @@ enum CheckContexts {
     static func commitSelection(enabled: Bool) -> String { enabled ? "oid " : "" }
 
     /// The selection nested in `statusCheckRollup`, or nothing while per-check data isn't wanted,
-    /// so the query text with the flag off is exactly what it was.
+    /// so the query text with no check hook present is exactly what it was.
     static func selection(enabled: Bool) -> String {
         guard enabled else { return "" }
         return """
@@ -88,9 +88,9 @@ enum CheckContexts {
         """
     }
 
-    /// Whether to ask GitHub for per-check data: the flag is on and some hook names a check.
-    static func wanted(flagOn: Bool, templates: [PromptTemplate]) -> Bool {
-        flagOn && templates.contains(where: PRHookEngine.isCheckHook)
+    /// Whether to ask GitHub for per-check data: some hook names a check.
+    static func wanted(templates: [PromptTemplate]) -> Bool {
+        templates.contains(where: PRHookEngine.isCheckHook)
     }
 
     static func state(checkRunConclusion: String?) -> CheckState {
@@ -303,15 +303,13 @@ enum PRHookEngine {
     }
 
     /// The `on:` words that are a trigger for none of the subjects the template's `for:` covers.
-    /// `issues` says whether issue triggers are live (flag `issue-hooks`): while off, they are unknown.
-    /// `checks` says whether check triggers are live (flag `check-hooks`): while off, they are unknown.
-    static func unknownTriggers(_ t: PromptTemplate, issues: Bool, checks: Bool = false) -> [String] {
+    static func unknownTriggers(_ t: PromptTemplate) -> [String] {
         let words = t.on.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         return words.filter { word in
             guard !word.isEmpty else { return false }
             let pr = t.subject.covers(.prs) && HookTrigger(rawValue: word) != nil
-            let issue = issues && t.subject.covers(.issues) && IssueHookTrigger(rawValue: word) != nil
-            let check = checks && t.subject.covers(.prs) && CheckHookTrigger(rawValue: word) != nil
+            let issue = t.subject.covers(.issues) && IssueHookTrigger(rawValue: word) != nil
+            let check = t.subject.covers(.prs) && CheckHookTrigger(rawValue: word) != nil
             return !pr && !issue && !check
         }
     }
@@ -504,31 +502,28 @@ extension PRHookEngine {
     /// The commented-out frontmatter a New Hook starts with: the activation lines, then every
     /// option and trigger, so the file explains itself without the README. Lines start with `#`,
     /// which the frontmatter parser skips.
-    static var starterFrontmatter: String { starterFrontmatter(issues: false, checks: false) }
-
-    /// `issues` (flag `issue-hooks`) adds the issue triggers and how `for:` / `role:` apply to them.
-    static func starterFrontmatter(issues: Bool, checks: Bool = false) -> String {
+    static var starterFrontmatter: String {
         let all = HookTrigger.allCases.map { ($0.rawValue, $0.summary) }
         let issueTriggers = IssueHookTrigger.allCases.map { ($0.rawValue, $0.summary) }
         let checkTriggers = CheckHookTrigger.allCases.map { ($0.rawValue, $0.summary) }
-        let width = (all + (issues ? issueTriggers : []) + (checks ? checkTriggers : [])).map(\.0.count).max() ?? 0
+        let width = (all + issueTriggers + checkTriggers).map(\.0.count).max() ?? 0
         func lines(_ list: [(String, String)]) -> [String] {
             list.map { "#   \($0.0.padding(toLength: width, withPad: " ", startingAt: 0))  \($0.1)" }
         }
-        let issueBlock = issues ? [
+        let issueBlock = [
             "#",
             "# Issue triggers (set `for: issues`, or `for: both` for PRs and issues; use {{issue.*}}):",
             "#   The prompt below uses {{pr.*}}: rewrite it with {{issue.url}} etc., or it never fires on an issue.",
         ] + lines(issueTriggers) + [
             "#   On issues, role: authored = you opened it, any = anyone; reviewing never matches,",
             "#   and an issue hook with `when:` never fires.",
-        ] : []
-        let checkBlock = checks ? [
+        ]
+        let checkBlock = [
             "#",
             "# Check triggers: also set `check:` to ONE check name (a GitHub Actions job or commit status),",
             "# case-insensitive, `*` matches any run of characters. A name with commas is fine here.",
             "# check: build (ubuntu, 20)",
-        ] + lines(checkTriggers) : []
+        ] + lines(checkTriggers)
         return ([
             "# Uncomment `on:` (and narrow `scope:`) to activate:",
             "# on: ci-failed",
@@ -558,14 +553,12 @@ struct HookTriggerRow: Equatable {
 }
 
 extension PRHookEngine {
-    /// Rows for PR hooks. `checks` (flag `check-hooks`) adds the "A specific check" row.
-    static func prTriggerRows(checks: Bool) -> [HookTriggerRow] {
+    /// Rows for PR hooks, including the "A specific check" row.
+    static var prTriggerRows: [HookTriggerRow] {
         func o(_ label: String, _ raw: String) -> HookTriggerRow.Outcome { .init(label: label, raw: raw) }
         var rows = [HookTriggerRow(title: "CI", detail: "all checks together", outcomes: [o("Fails", "ci-failed"), o("Passes", "ci-passed")], needsCheckName: false)]
-        if checks {
-            rows.append(HookTriggerRow(title: "A specific check", detail: "by name",
-                                       outcomes: [o("Fails", "check-failed"), o("Passes", "check-passed")], needsCheckName: true))
-        }
+        rows.append(HookTriggerRow(title: "A specific check", detail: "by name",
+                                   outcomes: [o("Fails", "check-failed"), o("Passes", "check-passed")], needsCheckName: true))
         rows += [
             HookTriggerRow(title: "Comments and reviews", detail: nil, outcomes: [
                 o("New comment", "new-comment"), o("Review requested", "review-requested"),
@@ -578,7 +571,7 @@ extension PRHookEngine {
         return rows
     }
 
-    /// Rows for issue hooks (flag `issue-hooks`).
+    /// Rows for issue hooks.
     static var issueTriggerRows: [HookTriggerRow] {
         func o(_ label: String, _ raw: String) -> HookTriggerRow.Outcome { .init(label: label, raw: raw) }
         return [
@@ -677,11 +670,11 @@ extension PRHookEngine {
 
     /// Everything wrong with a hook as written: unknown trigger words, a check trigger without a name,
     /// a bad repo pattern, an unknown `when:` state. Empty = fine.
-    static func problems(_ t: PromptTemplate, issues: Bool, checks: Bool) -> [String] {
+    static func problems(_ t: PromptTemplate) -> [String] {
         var out: [String] = []
-        let unknown = unknownTriggers(t, issues: issues, checks: checks)
+        let unknown = unknownTriggers(t)
         if !unknown.isEmpty { out.append("Unknown trigger: \(unknown.joined(separator: ", ")).") }
-        if checks, checkHookMissingName(t) { out.append("Name the check, or use * for any check.") }
+        if checkHookMissingName(t) { out.append("Name the check, or use * for any check.") }
         if let message = scopeProblem(t.hookScope) { out.append(message) }
         if t.hookSelf, t.hookMaxRuns == 0 {
             out.append("“self” lets your own comments start this hook, so an agent that comments back can start itself again. Set max-runs (3 is a good start).")
@@ -900,7 +893,7 @@ enum IssueHookChecks {
         var both = PromptTemplate(fileName: "b.md", name: "b", harness: "claude", checkout: false, body: "x")
         both.subject = .both; both.on = "closed, approved, nope"
         assert(PRHookEngine.isHook(both) && PRHookEngine.isIssueHook(both), "for: both is a hook on either")
-        assert(PRHookEngine.unknownTriggers(both, issues: true) == ["nope"], "unknown words for for: both")
+        assert(PRHookEngine.unknownTriggers(both) == ["nope"], "unknown words for for: both")
         both.hookRole = "any"
         let closedIssue = IssueHookEvent(trigger: .closed, issue: a)
         both.body = "Look at {{pr.url}}"
@@ -910,10 +903,8 @@ enum IssueHookChecks {
         assert(PRHookEngine.matches(both, issueEvent: closedIssue, myLogin: me), "an {{issue.*}} body does")
         assert(PRHookEngine.issueBodyRenders(both), "no warning for an {{issue.*}} body")
         var issuesOnly = both; issuesOnly.subject = .issues
-        assert(PRHookEngine.unknownTriggers(issuesOnly, issues: true) == ["approved", "nope"],
+        assert(PRHookEngine.unknownTriggers(issuesOnly) == ["approved", "nope"],
                "a PR trigger is unknown on a for: issues hook")
-        assert(PRHookEngine.unknownTriggers(issuesOnly, issues: false) == ["closed", "approved", "nope"],
-               "with issue hooks off, issue triggers are unknown")
 
         assert(PRHookEngine.Throttle.key("h", theirs) != PRHookEngine.Throttle.key("h", IssueHookEvent(trigger: .closed, issue: a)),
                "throttle keys differ per trigger")
@@ -929,15 +920,14 @@ enum IssueHookChecks {
         var other = onBoth; other.fileName = "o.md"
         assert(PRHookEngine.issueLaunches([onBoth, other], events: mentionEvents, myLogin: me).count == 2,
                "each hook still launches once")
-        let starter = PRHookEngine.starterFrontmatter(issues: true)
+        let starter = PRHookEngine.starterFrontmatter
         for t in IssueHookTrigger.allCases { assert(starter.contains("#   \(t.rawValue) "), "starter lists \(t.rawValue)") }
-        assert(!PRHookEngine.starterFrontmatter.contains("new-issue"), "flag off: no issue triggers in the starter")
         assert(starter.split(separator: "\n").allSatisfy { $0.hasPrefix("#") }, "issue starter is all comments")
     }
 }
 
 /// Self-checks for hooks on one named CI check. Each section prints a `CHECK HOOK <name> OK` line
-/// once its assertions hold; the sealed checks in `.agent/feat/check-hooks/checks.yaml` read them.
+/// once its assertions hold.
 enum CheckHookChecks {
     static func run() {
         func pr(_ id: String = "n1", checks: [CheckResult] = []) -> PRSnapshot {
@@ -989,7 +979,7 @@ enum CheckHookChecks {
         print("CHECK HOOK check-field OK")
 
         // AC-4: a check missing from the previous snapshot never fires.
-        assert(events(pr(), pr(checks: [c("X", .failed)])).isEmpty, "previous snapshot had no checks (upgrade, flag was off)")
+        assert(events(pr(), pr(checks: [c("X", .failed)])).isEmpty, "previous snapshot had no checks (an older build, before per-check data existed)")
         assert(events(pr(checks: [c("Y", .passed)]), pr(checks: [c("X", .failed)])).isEmpty, "X absent before")
         assert(PRHookEngine.checkEvents(previous: [:], next: [pr(checks: [c("X", .failed)])]).isEmpty, "first poll is a baseline")
         assert(PRHookEngine.checkEvents(previous: ["n1": pr(checks: [c("X", .passed)])], next: [pr("n2", checks: [c("X", .failed)])]).isEmpty,
@@ -1011,30 +1001,26 @@ enum CheckHookChecks {
         assert(events(at("b", []), at("b", [c("X", .failed)])).map(\.check) == ["X"], "same head, rollup was empty: a late check fires")
         assert(events(at("b", [c("V", .other)]), at("b", [c("V", .passed), c("X", .failed)])).filter { $0.trigger == .checkFailed }.count == 1,
                "same head, a check that appears later fires")
-        assert(CheckContexts.commitSelection(enabled: false).isEmpty, "flag off: no oid in the query")
+        assert(CheckContexts.commitSelection(enabled: false).isEmpty, "not enabled: no oid in the query")
         print("CHECK HOOK absent-previous OK")
 
-        // AC-5: with the flag off, check triggers are unknown and nothing is fetched.
-        assert(PRHookEngine.unknownTriggers(hook(), issues: false, checks: false) == ["check-failed"], "flag off: unknown trigger")
-        assert(PRHookEngine.unknownTriggers(hook(), issues: false, checks: true).isEmpty, "flag on: known trigger")
-        assert(!PRHookEngine.starterFrontmatter.contains("check-failed"), "flag off: starter does not list check triggers")
-        assert(PRHookEngine.starterFrontmatter(issues: false, checks: true).contains("#   check-failed "), "flag on: starter lists them")
-        assert(PRHookEngine.starterFrontmatter(issues: false, checks: true).split(separator: "\n").allSatisfy { $0.hasPrefix("#") },
+        // AC-5: check triggers are known, and the starter lists them.
+        assert(PRHookEngine.unknownTriggers(hook()).isEmpty, "check-failed is a known trigger")
+        assert(PRHookEngine.starterFrontmatter.contains("#   check-failed "), "starter lists check triggers")
+        assert(PRHookEngine.starterFrontmatter.split(separator: "\n").allSatisfy { $0.hasPrefix("#") },
                "check starter is all comments")
         assert(!HookTrigger.allCases.contains { $0.rawValue.hasPrefix("check-") }, "rollup triggers are unchanged")
-        assert(FeatureFlagRegistry.flags.first { $0.key == FeatureFlagRegistry.checkHooksKey }?.defaultVariant == "off", "check-hooks ships off")
-        assert(!CheckContexts.wanted(flagOn: false, templates: [hook()]), "flag off: nothing wanted")
-        print("CHECK HOOK flag-off OK")
+        print("CHECK HOOK triggers-known OK")
 
-        // AC-6: the selection is only in the query while wanted, and it is bounded.
-        assert(CheckContexts.selection(enabled: false).isEmpty, "flag off: the query text is unchanged")
+        // AC-6: the selection is only in the query while a check hook exists, and it is bounded.
+        assert(CheckContexts.selection(enabled: false).isEmpty, "no check hook: the query text is unchanged")
         let selection = CheckContexts.selection(enabled: true)
         assert(selection.contains("contexts(first: 50)") && selection.contains("CheckRun") && selection.contains("StatusContext"),
-               "flag on: bounded contexts with check runs and statuses")
-        assert(CheckContexts.wanted(flagOn: true, templates: [hook()]), "flag on + a check hook: wanted")
-        assert(!CheckContexts.wanted(flagOn: true, templates: []), "flag on, no hooks: not wanted")
+               "bounded contexts with check runs and statuses")
+        assert(CheckContexts.wanted(templates: [hook()]), "a check hook: wanted")
+        assert(!CheckContexts.wanted(templates: []), "no hooks: not wanted")
         var plain = hook(); plain.on = "ci-failed"
-        assert(!CheckContexts.wanted(flagOn: true, templates: [plain, hook(check: "")]), "no hook names a check: not wanted")
+        assert(!CheckContexts.wanted(templates: [plain, hook(check: "")]), "no hook names a check: not wanted")
         assert(CheckContexts.state(checkRunConclusion: "TIMED_OUT") == .failed && CheckContexts.state(checkRunConclusion: "CANCELLED") == .other
                && CheckContexts.state(checkRunConclusion: nil) == .other && CheckContexts.state(checkRunConclusion: "SUCCESS") == .passed,
                "check run conclusions")
@@ -1157,11 +1143,10 @@ enum HookEditorChecks {
         assert(PRHookEngine.tickedTriggers(on) == ticked, "ticked set round-trips")
         assert(PRHookEngine.composeTriggers(["ci-failed"], keeping: "ci-failed, nope, merged") == "ci-failed, nope", "unknown words are kept")
         assert(PRHookEngine.composeTriggers([]) == "", "nothing ticked = empty")
-        let rowWords = (PRHookEngine.prTriggerRows(checks: true) + PRHookEngine.issueTriggerRows).flatMap { $0.outcomes.map(\.raw) }
+        let rowWords = (PRHookEngine.prTriggerRows + PRHookEngine.issueTriggerRows).flatMap { $0.outcomes.map(\.raw) }
         let known = Set(PRHookEngine.canonicalTriggerOrder)
         assert(rowWords.allSatisfy(known.contains), "every row outcome is a real trigger")
         assert(known.isSubset(of: Set(rowWords)), "every real trigger has a row outcome")
-        assert(!PRHookEngine.prTriggerRows(checks: false).flatMap { $0.outcomes.map(\.raw) }.contains("check-failed"), "no check row while the flag is off")
         let issueOffered = Set(PRHookEngine.issueTriggerRows.flatMap { $0.outcomes.map(\.raw) })
         assert(PRHookEngine.pruneTriggers("ci-failed, mentioned, ci-faild", offered: issueOffered) == "mentioned, ci-faild", "subject switch prunes known words only")
         print("HOOK EDITOR triggers-compose OK")
@@ -1172,15 +1157,15 @@ enum HookEditorChecks {
         h.hookScope = "dash0hq/*"; h.hookRole = "reviewing"
         assert(PRHookEngine.describe(h) == "When it merges or check “lint” fails on PRs you review · dash0hq/*", PRHookEngine.describe(h))
         assert(PRHookEngine.describe(hook(on: "")) == "No triggers yet", "no triggers")
-        assert(PRHookEngine.problems(hook(on: "ci-failed"), issues: false, checks: true).isEmpty, "a fine hook has no problems")
-        assert(PRHookEngine.problems(hook(on: "ci-faild"), issues: false, checks: true).first?.contains("ci-faild") == true, "unknown trigger")
+        assert(PRHookEngine.problems(hook(on: "ci-failed")).isEmpty, "a fine hook has no problems")
+        assert(PRHookEngine.problems(hook(on: "ci-faild")).first?.contains("ci-faild") == true, "unknown trigger")
         var noName = hook(on: "check-failed"); noName.hookCheck = ""
-        assert(PRHookEngine.problems(noName, issues: false, checks: true).contains("Name the check, or use * for any check."), "empty check name")
+        assert(PRHookEngine.problems(noName).contains("Name the check, or use * for any check."), "empty check name")
         var badScope = hook(); badScope.hookScope = "dash0hq"
-        assert(PRHookEngine.problems(badScope, issues: false, checks: true).first?.contains("dash0hq") == true, "bad repo pattern")
+        assert(PRHookEngine.problems(badScope).first?.contains("dash0hq") == true, "bad repo pattern")
         assert(PRHookEngine.scopeProblem("a/b, c/*, *") == nil && PRHookEngine.scopeProblem("a/b/c") != nil && PRHookEngine.scopeProblem("*/x") != nil, "scope patterns")
         var guarded = hook(); guarded.when = "dirty"
-        assert(PRHookEngine.problems(guarded, issues: false, checks: true).first?.contains("dirty") == true, "unknown when state")
+        assert(PRHookEngine.problems(guarded).first?.contains("dirty") == true, "unknown when state")
         let consent = PRHookEngine.consentLine(hook(), harnessLabel: "Claude Code", countdownSeconds: 10)
         assert(consent.contains("10 s") && consent.contains("30 min") && consent.contains("Claude Code") && consent.contains("CI fails"), consent)
         assert(PRHookEngine.consentLine(hook(), harnessLabel: "X", countdownSeconds: 0).contains("immediately"), "no countdown")
@@ -1229,11 +1214,11 @@ enum HookSelfChecks {
         assert(bad?.hookSelf == false && bad?.hookMaxRuns == 0, "a bad self or a negative cap reads as off")
         let patched = PromptEngine.patch(existing: "---\nname: h\n# keep me\nself: true\nmax-runs: 9\n---\nx\n", with: { var q = t; q.hookSelf = false; q.hookMaxRuns = 0; return q }())
         assert(!patched.contains("self:") && !patched.contains("max-runs:") && patched.contains("# keep me"), "turning them off removes the lines, keeps comments")
-        assert(PRHookEngine.problems(t, issues: true, checks: false).isEmpty, "self with a cap is fine")
+        assert(PRHookEngine.problems(t).isEmpty, "self with a cap is fine")
         t.hookMaxRuns = 0
-        assert(PRHookEngine.problems(t, issues: true, checks: false).contains { $0.contains("max-runs") }, "self without a cap warns")
+        assert(PRHookEngine.problems(t).contains { $0.contains("max-runs") }, "self without a cap warns")
         t.hookSelf = false
-        assert(PRHookEngine.problems(t, issues: true, checks: false).isEmpty, "no self, no warning")
+        assert(PRHookEngine.problems(t).isEmpty, "no self, no warning")
         t.hookMaxRuns = 1
         assert(PRHookEngine.consentLine(t, harnessLabel: "Claude", countdownSeconds: 10).contains("1 time in all"), "consent line states the cap")
         print("HOOK SELF CHECKS OK")

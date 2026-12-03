@@ -1256,7 +1256,7 @@ final class PRManager: ObservableObject {
         poller.issueStore = issueStore
         poller.checkContextsWanted = { [weak self] in
             guard let self else { return false }
-            return CheckContexts.wanted(flagOn: FeatureFlagRegistry.checkHooksEnabled, templates: self.promptStore.templates)
+            return CheckContexts.wanted(templates: self.promptStore.templates)
         }
         issueStore.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }

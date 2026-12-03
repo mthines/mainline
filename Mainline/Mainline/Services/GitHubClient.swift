@@ -356,7 +356,7 @@ private struct GraphQLCheckContext: Decodable {
 }
 
 /// Whether requests carry the per-check selection. Set once per poll by `PRPoller` from the
-/// `check-hooks` flag and the hook templates; read from background request builders, hence the lock.
+/// hook templates (whether a check hook exists); read from background request builders, hence the lock.
 enum CheckContextsGate {
     private static let lock = NSLock()
     private static var on = false
