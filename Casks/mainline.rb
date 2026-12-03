@@ -1,6 +1,6 @@
 cask "mainline" do
-  version "1.125.0"
-  sha256 "0ad8a92238b5d28d0fb3d424cfd6fda2efc01115b8645625a654d71c6c40e027"
+  version "1.126.0"
+  sha256 "8fbdd6e579e2db7fac409715c8388dad779be1345368cc2c00e3920251382d46"
 
   url "https://github.com/mthines/mainline/releases/download/v#{version}/Mainline-v#{version}-macOS.zip"
   name "Mainline"
