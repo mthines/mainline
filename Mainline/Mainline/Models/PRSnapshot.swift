@@ -426,9 +426,9 @@ struct PRSnapshot: Codable, Equatable {
     /// for backward compat. NOT compared in PRDiffEngine.
     var viewerIsCommitter: Bool
 
-    /// Per-check results of the head commit, fetched only while flag `check-hooks` is on and a
-    /// check hook exists (else empty). Feeds `PRHookEngine.checkEvents` and nothing else: NOT
-    /// compared in PRDiffEngine. Decoded with `decodeIfPresent` + default `[]`.
+    /// Per-check results of the head commit, fetched only while a check hook exists (else empty).
+    /// Feeds `PRHookEngine.checkEvents` and nothing else: NOT compared in PRDiffEngine.
+    /// Decoded with `decodeIfPresent` + default `[]`.
     var checkResults: [CheckResult]
     /// Head commit the `checkResults` belong to (empty unless fetched with them). Lets a check that
     /// fails again after a push count as a new failure. `decodeIfPresent`, not in PRDiffEngine.

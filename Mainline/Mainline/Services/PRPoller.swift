@@ -38,8 +38,8 @@ final class PRPoller {
     private let store:        PRStateStore
     private let notifications: NotificationService
     private var hooksHavePolledOnce = false
-    /// Whether this poll should ask GitHub for per-check data: flag `check-hooks` on and a check hook
-    /// exists. Set by `PRManager` (which owns the templates); read once at the start of each poll.
+    /// Whether this poll should ask GitHub for per-check data: a check hook exists.
+    /// Set by `PRManager` (which owns the templates); read once at the start of each poll.
     var checkContextsWanted: () -> Bool = { false }
     private let settings:     MainlineSettings
 

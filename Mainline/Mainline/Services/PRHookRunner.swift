@@ -29,11 +29,10 @@ extension PRManager {
         }
     }
 
-    /// Check hooks (flag `check-hooks`): templates with `on: check-failed` / `check-passed` and a `check:`.
+    /// Check hooks: templates with `on: check-failed` / `check-passed` and a `check:`.
     /// One launch per hook per check per PR, throttled per check name.
     func handleCheckHookEvents(_ events: [CheckHookEvent]) async {
         guard !events.isEmpty else { return }
-        guard FeatureFlagRegistry.checkHooksEnabled else { recordHookSkip("check", reason: "flag_off", count: events.count); return }
         let hooks = promptStore.templates.filter(PRHookEngine.isCheckHook)
         guard !hooks.isEmpty, !isHookGateClosed(events.count, subject: "check") else { return }
         let me = settings.githubUsername
@@ -58,10 +57,9 @@ extension PRManager {
         }
     }
 
-    /// Issue hooks: templates whose `for:` covers issues, behind flag `issue-hooks`.
+    /// Issue hooks: templates whose `for:` covers issues.
     func handleIssueHookEvents(_ events: [IssueHookEvent]) async {
         guard !events.isEmpty else { return }
-        guard FeatureFlagRegistry.issueHooksEnabled else { recordHookSkip("issue", reason: "flag_off", count: events.count); return }
         let hooks = promptStore.templates.filter(PRHookEngine.isIssueHook)
         let events = events.filter { !$0.byViewer || hooks.contains(where: \.hookSelf) }
         guard !events.isEmpty, !hooks.isEmpty, !isHookGateClosed(events.count, subject: "issue") else { return }
@@ -204,7 +202,6 @@ extension PRManager {
 
     private func launchIssueHook(_ hook: PromptTemplate, event: IssueHookEvent, id: String, label: String) {
         guard !settings.hooksPaused else { recordHookSkip("issue", reason: "paused", count: 1); return }
-        guard FeatureFlagRegistry.issueHooksEnabled else { recordHookSkip("issue", reason: "flag_off", count: 1); return }
         guard countRun(hook, target: event.issue.nodeId, subject: "issue") else { return }
         let config = promptStore.config
         let template = PromptEngine.effective(hook, config: config)
