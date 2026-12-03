@@ -160,7 +160,7 @@ struct PromptConfig: Codable, Equatable {
         repos: [:],
         harnesses: [
             // Development: runs in your terminal, in the repo's local clone.
-            "claude": HarnessConfig(label: "Claude Code", command: "claude {{prompt}}", url: nil,
+            "claude": HarnessConfig(label: "Claude", command: "claude {{prompt}}", url: nil,
                                     resumeCommand: "claude --resume {{session}} {{prompt}}"),
             // Amp: piped stdin becomes the first message in Amp's interactive CLI; `threads
             // continue` resumes a thread's own conversation the same way. Best-effort default —
@@ -1192,10 +1192,10 @@ enum PromptStarters {
     template goes. Mainline refuses to run a harness that doesn't, so you always
     control how the prompt is passed:
 
-        "claude": { "label": "Claude Code", "command": "claude {{prompt}}" }
+        "claude": { "label": "Claude", "command": "claude {{prompt}}" }
         "agent0": { "label": "Agent0",      "url": "https://app.dash0.com/goto/agent0?auto_submit=true&initial_prompt={{prompt}}" }
 
-    Defaults: Claude Code (development, in your terminal) and Agent0 (analysing
+    Defaults: Claude (development, in your terminal) and Agent0 (analysing
     telemetry and verifying previews, in your browser), in that priority. Add more
     harnesses the same way, e.g. "codex": { "label": "Codex", "command": "codex {{prompt}}" }
 
