@@ -94,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         FinishedQuery.runSelfChecks()
         PromptTemplateChecks.run()
         PRHookChecks.run()
+        HookSelfChecks.run()
         IssueHookChecks.run()
         CheckHookChecks.run()
         HookEditorChecks.run()
@@ -101,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         FeatureFlagChecks.run()
         IssueChecks.run()
         KeyHintChecks.run()
+        SessionRegistryChecks.run()
         #endif
 
         // Listen for open-settings requests from MenuBarView

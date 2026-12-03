@@ -59,6 +59,12 @@ struct PromptTemplate: Identifiable, Equatable {
     /// `enabled: false` switches a hook off without removing its triggers: it stays in Settings, never
     /// fires. Absent = on, so every existing hook keeps working.
     var hookEnabled: Bool = true
+    /// `self: true` lets the viewer's OWN comments and reviews start this hook. Off by default: an agent
+    /// that comments back as you would otherwise start itself again. Pair it with `max-runs`.
+    var hookSelf: Bool = false
+    /// `max-runs: N` caps how many times this hook starts for one PR or issue, counted across launches.
+    /// 0 = no cap (the 30-minute cooldown and the hourly cap still apply).
+    var hookMaxRuns: Int = 0
 
     var id: String { fileName }
 
@@ -89,11 +95,24 @@ struct HarnessConfig: Codable, Equatable {
     var url: String?
     /// `false` hides the harness everywhere and refuses to run it. Absent = enabled.
     var enabled: Bool?
+    /// Continues a previously recorded session instead of starting fresh — same shape as
+    /// `command`/`url` (must contain `{{prompt}}`), plus `{{session}}` for the recorded
+    /// session/thread ID. Used only when the user picks "Continue session" in the Run
+    /// Prompt picker (feature flag `session-reuse`); absent means this harness can't resume,
+    /// so the picker never offers it for a PR whose recorded agent is this harness.
+    var resumeCommand: String?
 
     var isEnabled: Bool { enabled != false }
     var isWeb: Bool { url != nil }
     /// The string the `{{prompt}}` placeholder lives in.
     var target: String { url ?? command ?? "" }
+    /// `resumeCommand`, when it is set, non-blank, and carries both `{{prompt}}` and
+    /// `{{session}}` — the two placeholders a resume launch fills.
+    var validResumeCommand: String? {
+        guard let raw = resumeCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              raw.contains(PromptEngine.promptToken), raw.contains(PromptEngine.sessionToken) else { return nil }
+        return raw
+    }
 }
 
 /// `~/.config/mainline/config.json`.
@@ -141,12 +160,18 @@ struct PromptConfig: Codable, Equatable {
         repos: [:],
         harnesses: [
             // Development: runs in your terminal, in the repo's local clone.
-            "claude": HarnessConfig(label: "Claude", command: "claude {{prompt}}", url: nil),
+            "claude": HarnessConfig(label: "Claude", command: "claude {{prompt}}", url: nil,
+                                    resumeCommand: "claude --resume {{session}} {{prompt}}"),
+            // Amp: piped stdin becomes the first message in Amp's interactive CLI; `threads
+            // continue` resumes a thread's own conversation the same way. Best-effort default —
+            // it's a plain string here, fully editable if Amp's CLI changes.
+            "amp": HarnessConfig(label: "Amp", command: "echo {{prompt}} | amp", url: nil,
+                                 resumeCommand: "echo {{prompt}} | amp threads continue {{session}}"),
             // Analysing telemetry and verifying previews: opens in the browser.
             "agent0": HarnessConfig(label: "Agent0", command: nil,
                                     url: "https://app.dash0.com/goto/agent0?auto_submit=true&initial_prompt={{prompt}}"),
         ],
-        order: ["claude", "agent0"]
+        order: ["claude", "amp", "agent0"]
     )
 
     /// ALL harnesses (enabled or not) in priority order: `order` first, then the rest by label.
@@ -283,6 +308,13 @@ struct PromptTarget: Equatable {
     var count: Int { isIssue ? issues.count : prs.count }
     /// Bounded telemetry vocabulary: a section is a group, a merge-ordered chain is a stack.
     var telemetryScope: String { isGroup ? "group" : isStack ? "stack" : "single" }
+
+    /// The one PR a recorded session can resume for: not an issue, not a stack or a section
+    /// group — a registry entry is keyed to one PR, which has no meaning for several at once.
+    var resumableRepoNumber: (repo: String, number: Int)? {
+        guard !isIssue, !isGroup, prs.count == 1 else { return nil }
+        return (prs[0].repoFullName, prs[0].number)
+    }
 
     var context: PromptContext {
         if isIssue {
@@ -581,6 +613,15 @@ enum PromptLaunch: Equatable {
 
 enum PromptEngine {
     static let promptToken = "{{prompt}}"
+    /// Fills with the recorded session/thread ID in a harness's `resumeCommand`, exactly
+    /// like `{{pr.*}}` placeholders — present in `context.values` only while resolving a
+    /// resume launch (`launch(…, resumeSessionId:)`), never while rendering a template body.
+    static let sessionToken = "{{session}}"
+    /// Pseudo harness key the Run Prompt picker shows as "Continue session" when a PR has a
+    /// recorded, resumable session. Never a real entry in `PromptConfig.harnesses`: resolving
+    /// it (`continueSession(for:enabled:registry:config:)`) swaps it for the recorded agent's
+    /// real harness key before anything validates or launches it.
+    static let continueSessionHarnessKey = "__mainline_continue_session__"
 
     // MARK: Parse / serialize
 
@@ -631,7 +672,9 @@ enum PromptEngine {
             hookRole: meta["role"] ?? "",
             hookCheck: meta["check"] ?? "",
             subject: PromptSubject.parse(meta["for"]),
-            hookEnabled: !["false", "no", "0", "off"].contains((meta["enabled"] ?? "").lowercased())
+            hookEnabled: !["false", "no", "0", "off"].contains((meta["enabled"] ?? "").lowercased()),
+            hookSelf: ["true", "yes", "1", "on"].contains((meta["self"] ?? "").lowercased()),
+            hookMaxRuns: max(0, Int((meta["max-runs"] ?? "").trimmingCharacters(in: .whitespaces)) ?? 0)
         )
     }
 
@@ -674,7 +717,7 @@ enum PromptEngine {
         name: \(t.name)
         harness: \(t.harnessKeys.joined(separator: ", "))
         checkout: \(t.checkout ? "true" : "false")
-        \(t.subject == .prs ? "" : "for: \(t.subject.rawValue)\n")\(t.when.isEmpty ? "" : "when: \(t.when)\n")\(t.priority == 0 ? "" : "priority: \(t.priority)\n")\(t.on.isEmpty ? "" : "on: \(t.on)\n")\(t.hookScope.isEmpty ? "" : "scope: \(t.hookScope)\n")\(t.hookRole.isEmpty ? "" : "role: \(t.hookRole)\n")\(t.hookCheck.isEmpty ? "" : "check: \(t.hookCheck)\n")\(t.hookEnabled ? "" : "enabled: false\n")---
+        \(t.subject == .prs ? "" : "for: \(t.subject.rawValue)\n")\(t.when.isEmpty ? "" : "when: \(t.when)\n")\(t.priority == 0 ? "" : "priority: \(t.priority)\n")\(t.on.isEmpty ? "" : "on: \(t.on)\n")\(t.hookScope.isEmpty ? "" : "scope: \(t.hookScope)\n")\(t.hookRole.isEmpty ? "" : "role: \(t.hookRole)\n")\(t.hookCheck.isEmpty ? "" : "check: \(t.hookCheck)\n")\(t.hookEnabled ? "" : "enabled: false\n")\(t.hookSelf ? "self: true\n" : "")\(t.hookMaxRuns > 0 ? "max-runs: \(t.hookMaxRuns)\n" : "")---
         \(bodyBlock(t))
         """
     }
@@ -682,7 +725,7 @@ enum PromptEngine {
     // MARK: Patching an existing file
 
     /// The frontmatter keys Settings edits. Every other key and every `#` comment in a file is left alone.
-    static let ownedKeys = ["name", "harness", "checkout", "for", "when", "priority", "on", "scope", "role", "check", "enabled"]
+    static let ownedKeys = ["name", "harness", "checkout", "for", "when", "priority", "on", "scope", "role", "check", "enabled", "self", "max-runs"]
 
     /// Sets (`set`) or drops (`remove`) frontmatter keys in `text` line by line, so comments, blank lines,
     /// unknown keys and their order survive. A key already present keeps its line when the value is
@@ -727,6 +770,7 @@ enum PromptEngine {
         opt("when", t.when); opt("on", t.on); opt("scope", t.hookScope); opt("role", t.hookRole); opt("check", t.hookCheck)
         opt("priority", t.priority == 0 ? "" : String(t.priority))
         opt("enabled", t.hookEnabled ? "" : "false")
+        opt("self", t.hookSelf ? "true" : ""); opt("max-runs", t.hookMaxRuns > 0 ? String(t.hookMaxRuns) : "")
         let headerPatched = patchFrontmatter(existing, set: set, remove: drop)
         // Replace everything after the closing `---` with the template's prompt.
         let lines = headerPatched.components(separatedBy: "\n")
@@ -821,6 +865,22 @@ enum PromptEngine {
     static func askHarnessKey(picked: String?, row: String, enabled: [String]) -> String {
         if let picked, enabled.contains(picked) { return picked }
         return row
+    }
+
+    /// The recorded session `target` can resume, when `enabled` (the `session-reuse` flag
+    /// AND `settings.offerSessionContinuation`), a registry entry exists for its one PR, and
+    /// that entry's agent is still a configured, enabled harness with a `validResumeCommand`.
+    /// Both the picker (show the "Continue session" chip, and preselect it) and the launch
+    /// path (resolve `continueSessionHarnessKey`) call this, so they can never disagree about
+    /// whether a PR has a usable recorded session.
+    static func continueSession(for target: PromptTarget, enabled: Bool, registry: SessionRegistry,
+                                config: PromptConfig) -> (agent: String, sessionId: String)? {
+        guard enabled, let (repo, number) = target.resumableRepoNumber,
+              let entry = registry.entry(repo: repo, number: number),
+              let harness = config.harnesses[entry.agent], harness.isEnabled,
+              harness.validResumeCommand != nil
+        else { return nil }
+        return (entry.agent, entry.sessionId)
     }
 
     /// `validate` minus what must not stop a run: a bad `when:` only affects suggestions.
@@ -955,20 +1015,35 @@ enum PromptEngine {
     ///   - promptFile: where the launcher will write `prompt` so a CLI harness reads it
     ///     via `"$(cat …)"` — no quoting of arbitrary text into the command line.
     ///   - workingDirectory: nil starts in the user's home directory.
+    ///   - resumeSessionId: continues a recorded session instead of starting fresh, using
+    ///     `harness.resumeCommand` with `{{session}}` filled in. A harness with no
+    ///     `validResumeCommand` just runs fresh — the caller already decided whether to
+    ///     offer resume at all (`PromptEngine.continueSession`), so this never errors here.
     static func launch(prompt: String, harnessKey: String, config: PromptConfig,
                        context: PromptContext, checkout: Bool,
-                       workingDirectory: String?, promptFile: String) throws -> PromptLaunch {
+                       workingDirectory: String?, promptFile: String,
+                       resumeSessionId: String? = nil) throws -> PromptLaunch {
         if let error = validate(harnessKey: harnessKey, config: config).first { throw error }
         let harness = config.harnesses[harnessKey]!
 
-        if let urlTemplate = harness.url {
+        var context = context
+        let resumeTarget: String?
+        if let resumeSessionId, let valid = harness.validResumeCommand {
+            context.values["session"] = resumeSessionId
+            resumeTarget = valid
+        } else {
+            resumeTarget = nil
+        }
+
+        if harness.isWeb {
+            let urlTemplate = resumeTarget ?? harness.url ?? ""
             let filled = try substitute(urlTemplate, context: context,
                                         prompt: percentEncode(prompt), transform: percentEncode)
             guard let url = URL(string: filled) else { throw PromptError.harnessHasNoTarget(harnessKey) }
             return .web(url)
         }
 
-        let command = try substitute(harness.command ?? "", context: context,
+        let command = try substitute(resumeTarget ?? harness.command ?? "", context: context,
                                      prompt: "\"$(cat \(shellQuote(promptFile)))\"", transform: shellQuote)
 
         var lines = ["#!/bin/zsh -il"]
@@ -1082,6 +1157,8 @@ enum PromptStarters {
         role: authored                   # authored (default) | reviewing | any
         when: !conflict                  # optional extra state guard, as above
 
+    `self: true` lets your own comments and reviews start a hook (default: they never do);
+    `max-runs: N` starts it at most N times per PR or issue.
     Triggers: \(HookTrigger.allCases.map(\.rawValue).joined(separator: ", ")). A hook never fires for a PR's first
     sighting, at most once per PR + trigger per 30 minutes, and at most 10 launches an hour.
     `role` defaults to authored so an agent never starts on a stranger's PR unless you say so.
@@ -1451,17 +1528,19 @@ enum PromptTemplateChecks {
         assert(PromptEngine.parse(fileName: "q.md", text: PromptEngine.serialize(tpl0))?.priority == 0, "default priority 0")
 
         // Harness priority + enable/disable.
-        assert(cfg.orderedHarnesses.map(\.key) == ["claude", "agent0"], "default priority: Claude Code, then Agent0")
+        assert(cfg.orderedHarnesses.map(\.key) == ["claude", "amp", "agent0"], "default priority: Claude Code, then Amp, then Agent0")
         var custom = cfg
         custom.harnesses["zed"] = HarnessConfig(label: "Zed", command: "zed {{prompt}}", url: nil)
         custom.harnesses["aaa"] = HarnessConfig(label: "Aaa", command: "aaa {{prompt}}", url: nil)
         assert(Array(custom.orderedHarnesses.map(\.key).suffix(2)) == ["aaa", "zed"], "unlisted harnesses follow, by label")
+        // custom's order is ["claude", "amp", "agent0", "aaa", "zed"]; "agent0" (index 2)
+        // moves up one slot, past "amp".
         let promoted = custom.moving("agent0", by: -1)
-        assert(promoted.orderedHarnesses.first?.key == "agent0", "move to the top")
-        assert(promoted.moving("agent0", by: -1) == promoted, "no-op at the top")
-        assert(cfg.moving("claude", by: 1).order == ["agent0", "claude"], "move down swaps with its neighbour")
+        assert(promoted.orderedHarnesses.map(\.key) == ["claude", "agent0", "amp", "aaa", "zed"], "move up one slot")
+        assert(custom.moving("claude", by: -1) == custom, "no-op at the top")
+        assert(cfg.moving("claude", by: 1).order == ["amp", "claude", "agent0"], "move down swaps with its neighbour")
         let off = cfg.settingEnabled("claude", false)
-        assert(off.enabledHarnesses.first?.key == "agent0", "disabled harness drops out; next is the default")
+        assert(off.enabledHarnesses.first?.key == "amp", "disabled harness drops out; next is the default")
         assert(off.orderedHarnesses.first?.key == "claude", "…but stays listed for Settings")
         assert(PromptEngine.validate(harnessKey: "claude", config: off) == [.harnessDisabled("claude")], "disabled harness refuses to run")
         assert(off.settingEnabled("claude", true) == cfg, "re-enabling restores the exact config")

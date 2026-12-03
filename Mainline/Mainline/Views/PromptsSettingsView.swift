@@ -22,6 +22,7 @@ struct PromptsSettingsView: View {
     }
 
     private var hookEditor: Bool { FeatureFlagRegistry.hookEditorEnabled }
+    private var sessionReuse: Bool { FeatureFlagRegistry.sessionReuseEnabled }
 
     var body: some View {
         Section("How it works") {
@@ -42,6 +43,8 @@ struct PromptsSettingsView: View {
             Label("Web harnesses always open in your browser.", systemImage: "info.circle")
                 .font(.caption).foregroundStyle(.secondary)
         }
+
+        if sessionReuse { sessionReuseSection }
 
         hooksSection
 
@@ -174,6 +177,18 @@ struct PromptsSettingsView: View {
         if hookEditor { editableHooksSection } else { classicHooksSection }
     }
 
+    /// Flag `session-reuse`: whether a PR with a recorded Claude Code / Amp session offers
+    /// "Continue session" in the Run Prompt picker, preselected over a fresh session.
+    private var sessionReuseSection: some View {
+        Section("Session reuse") {
+            Toggle("Offer \"Continue session\" when one was recorded", isOn: $settings.offerSessionContinuation)
+            Label("When a PR was opened from a Claude Code or Amp session (via a capture hook — see docs/agents.md), the Run Prompt picker offers resuming it, preselected. Off behaves as if no session were ever recorded.",
+                  systemImage: "info.circle")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     /// Flag `hook-editor`: a switch and a sentence per hook, an Edit… sheet, no read-only trigger captions.
     private var editableHooksSection: some View {
         Section("Hooks") {
@@ -200,6 +215,8 @@ struct PromptsSettingsView: View {
                         HStack(spacing: 6) {
                             chip(store.config.harnesses[hook.harness]?.label ?? hook.harness)
                             if hook.hookScope.trimmingCharacters(in: .whitespaces).isEmpty { chip("all repos", warn: true) }
+                            if hook.hookSelf { chip(hook.hookMaxRuns > 0 ? "own comments · max \(hook.hookMaxRuns)" : "own comments · no cap", warn: hook.hookMaxRuns == 0) }
+                            else if hook.hookMaxRuns > 0 { chip("max \(hook.hookMaxRuns) runs") }
                         }
                         if !unknown.isEmpty {
                             Label("Can't run: unknown trigger \(unknown.joined(separator: ", "))", systemImage: "exclamationmark.triangle")

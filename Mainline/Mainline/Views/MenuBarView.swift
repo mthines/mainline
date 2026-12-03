@@ -238,14 +238,16 @@ struct MenuBarView: View {
                     PromptPickerView(
                         initialTarget: target,
                         store: manager.promptStore,
+                        settings: settings,
                         myLogin: settings.githubUsername,
-                        onRun: { item, scoped in
+                        onRun: { item, scoped, resumeSessionId in
                             manager.promptPickerTarget = nil
                             switch item {
                             case .template(let template, _):
-                                manager.runPromptTemplate(template, on: scoped)
+                                manager.runPromptTemplate(template, on: scoped, resumeSessionId: resumeSessionId)
                             case .custom(let harnessKey, _, let text):
-                                manager.runCustomPrompt(text, harnessKey: harnessKey, on: scoped)
+                                manager.runCustomPrompt(text, harnessKey: harnessKey, on: scoped,
+                                                         resumeSessionId: resumeSessionId)
                             }
                         },
                         onClose: { manager.promptPickerTarget = nil }

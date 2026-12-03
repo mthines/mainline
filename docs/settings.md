@@ -93,7 +93,8 @@ Templates are Markdown files in `~/.config/mainline/prompts/`, and hooks (templa
 | Terminal         | Auto    | Where CLI harnesses open: Terminal, iTerm, Ghostty, Warp or kitty. kitty opens a tab only with `allow_remote_control socket-only` and `listen_on unix:/tmp/mainline-kitty` in `kitty.conf`; otherwise a new window. |
 | Templates        | Starters | Add, edit or delete; a template's `when:` / `priority:` float it to the top for matching PR states. |
 | Hooks            | None    | Lists templates with an `on:` line; open one in your editor, **New Hook** creates an inactive starter, **Pause all hooks** and the countdown (0–120s) apply to every hook. See [Hooks](./agents.md#hooks). |
-| Harnesses        | Claude, Agent0      | Enable or disable each and order them; the first enabled one is the default. Every command or URL must contain `{{prompt}}`. |
+| Harnesses        | Claude, Amp, Agent0 | Enable or disable each and order them; the first enabled one is the default. Every command or URL must contain `{{prompt}}`. |
+| Session reuse (flag `session-reuse`) | On | Offer "Continue session" in the Run Prompt picker for a PR with a recorded Claude Code / Amp session, preselected over starting fresh. See [Session reuse](./agents.md#session-reuse). |
 
 ## Comments
 
