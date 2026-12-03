@@ -8,7 +8,7 @@ file only).
 
 **Amp no longer needs this hook for "Continue session" to work.** Mainline now asks Amp
 directly which thread opened or is working a PR (`amp threads search "pr:<n>
-repo:<owner>/<repo>"`), which finds a thread whatever machine it ran on — including a cloud
+repo:github.com/<owner>/<repo>"`), which finds a thread whatever machine it ran on — including a cloud
 orb, where this plugin never runs because the orb's disk isn't this Mac's. That live lookup
 is the primary source for Amp; the Amp hook below is now only a **fallback**, used when the
 lookup can't answer (`amp` isn't installed or signed in on this Mac, you're offline, or Amp

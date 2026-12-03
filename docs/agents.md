@@ -66,7 +66,7 @@ fresh one.
   **Offer "Continue session" when one was recorded** in Settings → Prompts (on by
   default once the flag is on). Off, Mainline behaves exactly as it always has.
 - **Finding the session, for Amp:** Mainline asks Amp directly, with `amp threads search
-  "pr:<number> repo:<owner>/<repo>"`, which thread opened or is working this PR, and picks
+  "pr:<number> repo:github.com/<owner>/<repo>"`, which thread opened or is working this PR, and picks
   the most recently updated one when several come back. This works no matter where the
   thread ran — including a cloud orb — because Amp links a thread to the PRs it opens
   wherever it runs, not just on this Mac. The lookup runs off the main thread with a short
