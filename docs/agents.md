@@ -67,8 +67,12 @@ fresh one.
   default once the flag is on). Off, Mainline behaves exactly as it always has.
 - **Capture:** a small hook you install once into Claude Code and/or Amp detects `gh pr
   create` in a shell command, parses the PR it opened, and records which session created
-  it — see [`hooks/README.md`](../hooks/README.md) for the two installers and how to set
-  them up by hand. Support is Claude Code and Amp only.
+  it. Settings → Prompts → **Session reuse** has an **Install** / **Uninstall** button per
+  agent — Mainline carries both hook files itself, so this works with no repo checkout —
+  with a status (installed / not installed / outdated) and any error shown inline; after
+  installing the Amp plugin, run **`plugins: reload`** in Amp to pick it up. See
+  [`hooks/README.md`](../hooks/README.md) for the two shell installers this mirrors, and
+  how to set them up by hand instead. Support is Claude Code and Amp only.
 - **Storage:** local only, in `~/.config/mainline/sessions.json`, keyed by `owner/repo#number`
   with the recorded agent and session ID. Nothing is ever written into the PR itself —
   no comment, no body edit.

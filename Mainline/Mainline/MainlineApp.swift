@@ -103,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         IssueChecks.run()
         KeyHintChecks.run()
         SessionRegistryChecks.run()
+        HookSettingsMergeChecks.run()
         #endif
 
         // Listen for open-settings requests from MenuBarView
