@@ -17,6 +17,9 @@ struct PromptPickerView: View {
     @ObservedObject var settings: MainlineSettings
     /// Drives which templates are suggested first (`PromptTarget.state`).
     let myLogin: String
+    /// Asked, async and cached, for the Amp thread linked to this PR — the primary source
+    /// for "Continue session" on Amp; see `continueSession` below.
+    @ObservedObject private var ampThreadLookup = AmpThreadLookupCache.shared
     /// The item to run, the target as scoped when ↵ was pressed, and the recorded session
     /// id when "Continue session" was chosen (nil runs fresh, as before).
     let onRun: (Item, PromptTarget, String?) -> Void
@@ -65,15 +68,20 @@ struct PromptPickerView: View {
         return templates + [.custom(harnessKey: harness.key, label: harness.value.label, text: typed)]
     }
 
-    /// The recorded session this PR can resume, when the `session-reuse` flag and
-    /// `offerSessionContinuation` both allow it. Read fresh each render — the registry is a
-    /// small file a capture hook outside Mainline may have just written, and this picker is
-    /// short-lived, so there is nothing to cache it against.
+    /// The session this PR can resume, when the `session-reuse` flag and
+    /// `offerSessionContinuation` both allow it: the Amp thread Mainline asked Amp about
+    /// (`ampThreadLookup`, kicked off in `onAppear` below) when one was found, else the
+    /// local capture-hook registry — Claude Code's only source, and Amp's fallback. The
+    /// registry read is a small file a capture hook outside Mainline may have just written,
+    /// and this picker is short-lived, so there is nothing to cache that part against.
     private var continueSession: (agent: String, sessionId: String)? {
-        PromptEngine.continueSession(
+        let ampThreadId = target.resumableRepoNumber.flatMap {
+            ampThreadLookup.match(repo: $0.repo, number: $0.number)?.id
+        }
+        return PromptEngine.continueSession(
             for: target,
             enabled: FeatureFlagRegistry.sessionReuseEnabled && settings.offerSessionContinuation,
-            registry: SessionRegistry.load(), config: store.config)
+            registry: SessionRegistry.load(), config: store.config, ampThreadId: ampThreadId)
     }
 
     /// Harnesses the free-typed "Ask" row can use, in priority order. "Continue session"
@@ -204,6 +212,13 @@ struct PromptPickerView: View {
             installKeyMonitor()
             // The field is created in this same pass; focus it on the next tick.
             DispatchQueue.main.async { fieldFocused = true }
+            // Kick off the Amp thread lookup for this PR; never while the feature itself
+            // is off, so a user who hasn't turned on session reuse never shells out to the
+            // Amp CLI just by opening the picker.
+            if FeatureFlagRegistry.sessionReuseEnabled && settings.offerSessionContinuation,
+               let (repo, number) = target.resumableRepoNumber {
+                ampThreadLookup.refresh(repo: repo, number: number)
+            }
         }
         .onDisappear { removeKeyMonitor() }
         .onChange(of: query) { _ in selected = 0 }

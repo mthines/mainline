@@ -65,20 +65,33 @@ fresh one.
 - **Behind a feature flag:** turn on `session-reuse` in Settings → Developer, then turn on
   **Offer "Continue session" when one was recorded** in Settings → Prompts (on by
   default once the flag is on). Off, Mainline behaves exactly as it always has.
-- **Capture:** a small hook you install once into Claude Code and/or Amp detects `gh pr
-  create` in a shell command, parses the PR it opened, and records which session created
-  it. Settings → Prompts → **Session reuse** has an **Install** / **Uninstall** button per
-  agent — Mainline carries both hook files itself, so this works with no repo checkout —
-  with a status (installed / not installed / outdated) and any error shown inline; after
-  installing the Amp plugin, run **`plugins: reload`** in Amp to pick it up. See
-  [`hooks/README.md`](../hooks/README.md) for the two shell installers this mirrors, and
-  how to set them up by hand instead. Support is Claude Code and Amp only.
-- **Storage:** local only, in `~/.config/mainline/sessions.json`, keyed by `owner/repo#number`
-  with the recorded agent and session ID. Nothing is ever written into the PR itself —
-  no comment, no body edit.
+- **Finding the session, for Amp:** Mainline asks Amp directly, with `amp threads search
+  "pr:<number> repo:github.com/<owner>/<repo>"`, which thread opened or is working this PR, and picks
+  the most recently updated one when several come back. This works no matter where the
+  thread ran — including a cloud orb — because Amp links a thread to the PRs it opens
+  wherever it runs, not just on this Mac. The lookup runs off the main thread with a short
+  timeout and a brief cache, so opening the picker never waits on it; a PR with no linked
+  thread, or a machine with no `amp` CLI, just finds nothing, and "Continue session" falls
+  back to the local capture-hook entry below, if there is one.
+- **Finding the session, for Claude Code:** a Claude Code session only ever exists on the
+  machine it ran on, and Amp has no way to look one up, so Claude Code still relies
+  entirely on the local capture hook: a small hook you install once into Claude Code
+  detects `gh pr create` in a shell command, parses the PR it opened, and records which
+  session created it, into `~/.config/mainline/sessions.json`
+  (`owner/repo#number` → agent + session ID; nothing is ever written into the PR itself —
+  no comment, no body edit). The same local registry also serves as Amp's fallback when
+  the live thread lookup can't answer. Settings → Prompts → **Session reuse** has an
+  **Install** / **Uninstall** button per agent — Mainline carries both hook files itself,
+  so this works with no repo checkout — with a status (installed / not installed /
+  outdated) and any error shown inline; after installing the Amp plugin, run
+  **`plugins: reload`** in Amp to pick it up. Installing the Amp hook is optional: most
+  people only need it if the live lookup is unavailable (no network, `amp` not installed
+  or signed in on this Mac). See [`hooks/README.md`](../hooks/README.md) for the two shell
+  installers this mirrors, and how to set them up by hand instead. Support is Claude Code
+  and Amp only.
 - **Resume:** the Run Prompt picker (`A`, or right-click → Run Prompt) shows an extra
-  **Continue session** option at the top when a PR has a recorded, still-usable session,
-  preselected over starting fresh. Picking any other harness still starts a fresh
+  **Continue session** option at the top when a PR has a resumable session from either
+  source, preselected over starting fresh. Picking any other harness still starts a fresh
   session, as before. Resuming runs `claude --resume <id>` for Claude Code, or `amp
   threads continue <id>` for Amp (both configurable in `config.json`, like any other
   harness — see `resumeCommand` below). If the recorded harness is gone, disabled, or has
@@ -87,9 +100,9 @@ fresh one.
 - **`resumeCommand`:** a harness in `config.json` can set `resumeCommand` alongside
   `command`/`url`, with `{{session}}` for the recorded session or thread ID (in addition
   to the usual `{{pr.*}}` and `{{prompt}}` placeholders). The harness's own key (`claude`,
-  `amp`, …) is also what the capture hooks record as the session's agent — rename a
-  harness and resume stops finding it until you rename it back or add a second entry
-  under the new key.
+  `amp`, …) is also what the capture hooks record as the session's agent, and what the
+  live Amp lookup resumes with — rename a harness and resume stops finding it until you
+  rename it back or add a second entry under the new key.
 
 ## Set up your own
 

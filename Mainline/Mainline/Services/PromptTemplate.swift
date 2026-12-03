@@ -867,18 +867,35 @@ enum PromptEngine {
         return row
     }
 
-    /// The recorded session `target` can resume, when `enabled` (the `session-reuse` flag
-    /// AND `settings.offerSessionContinuation`), a registry entry exists for its one PR, and
-    /// that entry's agent is still a configured, enabled harness with a `validResumeCommand`.
+    /// The session `target` can resume, when `enabled` (the `session-reuse` flag AND
+    /// `settings.offerSessionContinuation`) and a usable source exists for its one PR. Two
+    /// sources, in order:
+    ///
+    /// 1. **`ampThreadId`** — the Amp thread Mainline asked Amp about for this PR
+    ///    (`AmpThreadLookupCache`, looked up live by thread-PR linkage). It wins whenever
+    ///    present: Amp links a thread to a PR it opens wherever the thread ran, cloud orbs
+    ///    included, while the registry below only ever sees a PR opened on THIS Mac. Still
+    ///    needs the `amp` harness itself to be configured, enabled, and resumable — a
+    ///    thread link is of no use if nothing can act on it.
+    /// 2. **`registry`** — the local capture-hook entry (`SessionRegistry`,
+    ///    `~/.config/mainline/sessions.json`), written by the Claude Code and (optional) Amp
+    ///    capture hooks. The only source for Claude Code, whose sessions are never visible
+    ///    to Amp, and a fallback for Amp when no linked thread was found (lookup disabled,
+    ///    `amp` not installed, offline, or genuinely no match).
+    ///
     /// Both the picker (show the "Continue session" chip, and preselect it) and the launch
     /// path (resolve `continueSessionHarnessKey`) call this, so they can never disagree about
     /// whether a PR has a usable recorded session.
     static func continueSession(for target: PromptTarget, enabled: Bool, registry: SessionRegistry,
-                                config: PromptConfig) -> (agent: String, sessionId: String)? {
-        guard enabled, let (repo, number) = target.resumableRepoNumber,
-              let entry = registry.entry(repo: repo, number: number),
-              let harness = config.harnesses[entry.agent], harness.isEnabled,
-              harness.validResumeCommand != nil
+                                config: PromptConfig, ampThreadId: String? = nil) -> (agent: String, sessionId: String)? {
+        guard enabled, target.resumableRepoNumber != nil else { return nil }
+        func resumable(_ agent: String) -> Bool {
+            guard let harness = config.harnesses[agent] else { return false }
+            return harness.isEnabled && harness.validResumeCommand != nil
+        }
+        if let ampThreadId, resumable("amp") { return ("amp", ampThreadId) }
+        guard let (repo, number) = target.resumableRepoNumber,
+              let entry = registry.entry(repo: repo, number: number), resumable(entry.agent)
         else { return nil }
         return (entry.agent, entry.sessionId)
     }
@@ -1638,6 +1655,39 @@ enum PromptTemplateChecks {
         // Config round-trips as JSON.
         let data = try! JSONEncoder().encode(cfg)
         assert((try? JSONDecoder().decode(PromptConfig.self, from: data)) == cfg, "config JSON round-trip")
+
+        // continueSession: the Amp thread lookup wins over the local registry, which is
+        // otherwise the only source (Claude Code) or the fallback (Amp, when no thread
+        // was found).
+        let soloPR = pr()   // repoFullName "o/r", number 1
+        let soloTarget = PromptTarget(anchor: soloPR, members: [soloPR], wholeStack: false)
+        var registryWithClaude = SessionRegistry()
+        registryWithClaude.record(repo: "o/r", number: 1, agent: "claude", sessionId: "claude-session-1")
+        var registryWithAmp = SessionRegistry()
+        registryWithAmp.record(repo: "o/r", number: 1, agent: "amp", sessionId: "T-local-fallback")
+
+        assert(PromptEngine.continueSession(for: soloTarget, enabled: false, registry: registryWithClaude, config: cfg, ampThreadId: "T-thread") == nil,
+               "disabled flag offers nothing, whatever the sources say")
+        assert(PromptEngine.continueSession(for: soloTarget, enabled: true, registry: SessionRegistry(), config: cfg) == nil,
+               "no Amp thread and no registry entry: nothing to continue")
+        assert(PromptEngine.continueSession(for: soloTarget, enabled: true, registry: registryWithClaude, config: cfg)?.agent == "claude",
+               "no Amp thread found: the local registry (Claude Code's only source) still works")
+        let viaThread = PromptEngine.continueSession(for: soloTarget, enabled: true, registry: registryWithClaude, config: cfg, ampThreadId: "T-thread")
+        assert(viaThread?.agent == "amp" && viaThread?.sessionId == "T-thread",
+               "an Amp thread link wins over a local registry entry for a different agent")
+        let viaThreadOverLocalAmp = PromptEngine.continueSession(for: soloTarget, enabled: true, registry: registryWithAmp, config: cfg, ampThreadId: "T-thread")
+        assert(viaThreadOverLocalAmp?.sessionId == "T-thread",
+               "an Amp thread link wins over a local Amp registry entry too — the live link is more current")
+        assert(PromptEngine.continueSession(for: soloTarget, enabled: true, registry: registryWithAmp, config: cfg, ampThreadId: nil)?.sessionId == "T-local-fallback",
+               "no thread found this time: falls back to the local Amp registry entry")
+        let ampDisabled = cfg.settingEnabled("amp", false)
+        assert(PromptEngine.continueSession(for: soloTarget, enabled: true, registry: registryWithClaude, config: ampDisabled, ampThreadId: "T-thread")?.agent == "claude",
+               "amp harness disabled: a thread link is dropped, same as having none — falls back to the registry's claude entry")
+        assert(PromptEngine.continueSession(for: soloTarget, enabled: true, registry: SessionRegistry(), config: ampDisabled, ampThreadId: "T-thread") == nil,
+               "amp harness disabled and no registry entry either: nothing to continue")
+        let stackedSolo = PromptTarget(anchor: members[0], members: members, wholeStack: true)
+        assert(PromptEngine.continueSession(for: stackedSolo, enabled: true, registry: registryWithClaude, config: cfg, ampThreadId: "T-thread") == nil,
+               "a whole-stack target has no single PR to resume for")
 
         issueChecks(cfg)
     }
