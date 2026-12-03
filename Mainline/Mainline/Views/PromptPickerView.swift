@@ -84,6 +84,24 @@ struct PromptPickerView: View {
             registry: SessionRegistry.load(), config: store.config, ampThreadId: ampThreadId)
     }
 
+    /// A one-line status for the Amp thread lookup, or nil when there's nothing to say: the
+    /// feature is off, there's no single PR to ask about, or a session was already found
+    /// (the "Continue session" chip speaks for itself then). Otherwise this always has
+    /// something to say — "still checking" while in flight, then the settled diagnostic
+    /// ("no thread linked to this PR", "amp exited 1: not logged in", "amp not found on
+    /// this Mac", …) once it's done — so a user whose lookup never offers "Continue
+    /// session" can tell WHY instead of a picker that silently looks the same as with the
+    /// flag off.
+    private var ampLookupStatus: String? {
+        guard FeatureFlagRegistry.sessionReuseEnabled && settings.offerSessionContinuation,
+              continueSession == nil, let (repo, number) = target.resumableRepoNumber
+        else { return nil }
+        if ampThreadLookup.isLoading(repo: repo, number: number) { return "Checking Amp for a session to continue…" }
+        guard let diagnostic = ampThreadLookup.lastDiagnostic, diagnostic.repo == repo, diagnostic.number == number
+        else { return nil }
+        return "Amp session: \(diagnostic.outcome)"
+    }
+
     /// Harnesses the free-typed "Ask" row can use, in priority order. "Continue session"
     /// leads when a recorded session is available, so it is the default pick.
     private var askChoices: [String] {
@@ -192,6 +210,13 @@ struct PromptPickerView: View {
                         proxy.scrollTo(rows[index].id)
                     }
                 }
+            }
+
+            if let status = ampLookupStatus {
+                Divider()
+                Label(status, systemImage: "ellipsis.circle")
+                    .font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             Divider()
