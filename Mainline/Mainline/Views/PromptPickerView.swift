@@ -215,7 +215,8 @@ struct PromptPickerView: View {
             if let status = ampLookupStatus {
                 Divider()
                 Label(status, systemImage: "ellipsis.circle")
-                    .font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 4)
+                    .font(.caption).foregroundStyle(.secondary).padding(8)
+                    .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
