@@ -50,7 +50,9 @@ enum AmpThreadLookup {
     /// `Match?` because a cache must never treat a lookup that could not answer the same as
     /// one that answered "no thread": only `.found`/`.none` are safe to cache for the TTL —
     /// `.unavailable` means try again next time, the same rule `KeychainHelper`'s token cache
-    /// applies to a transient Keychain read failure.
+    /// applies to a transient Keychain read failure. Carries a short human-readable reason —
+    /// not cached, read-only diagnostics so a user whose lookup never finds a thread can see
+    /// WHY instead of a bare "didn't work" (see `AmpThreadLookupCache.lastDiagnostic`).
     enum LookupOutcome: Equatable {
         /// The lookup ran to completion and found a thread to offer.
         case found(Match)
@@ -59,8 +61,9 @@ enum AmpThreadLookup {
         case none
         /// The lookup could not tell (amp not found, a timed-out process, a non-zero exit) —
         /// never cached, so the next `refresh()` retries instead of treating a hiccup as a
-        /// confirmed miss for a full TTL window.
-        case unavailable
+        /// confirmed miss for a full TTL window. `reason` is for display only: e.g. "amp not
+        /// found on this Mac", "timed out after 5s", "exited 1: not logged in".
+        case unavailable(reason: String)
     }
 }
 
@@ -105,7 +108,8 @@ enum AmpThreadLookupChecks {
 
         let sampleMatch = AmpThreadLookup.Match(id: "T-1", title: "x", updatedAt: Date(timeIntervalSince1970: 0))
         assert(AmpThreadLookup.LookupOutcome.found(sampleMatch) == AmpThreadLookup.LookupOutcome.found(sampleMatch), "found round-trips as Equatable")
-        assert(AmpThreadLookup.LookupOutcome.none != AmpThreadLookup.LookupOutcome.unavailable, "none and unavailable are distinct cases — a cache must never conflate a confirmed miss with a lookup that could not answer")
+        assert(AmpThreadLookup.LookupOutcome.none != AmpThreadLookup.LookupOutcome.unavailable(reason: "x"), "none and unavailable are distinct cases — a cache must never conflate a confirmed miss with a lookup that could not answer")
+        assert(AmpThreadLookup.LookupOutcome.unavailable(reason: "a") != AmpThreadLookup.LookupOutcome.unavailable(reason: "b"), "the reason is part of equality, so a changed diagnostic reads as a changed outcome")
 
         print("AMP THREAD LOOKUP CHECKS OK")
     }
