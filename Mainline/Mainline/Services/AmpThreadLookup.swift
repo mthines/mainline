@@ -45,6 +45,23 @@ enum AmpThreadLookup {
     static func pick(_ matches: [Match]) -> Match? {
         matches.max(by: { $0.updatedAt < $1.updatedAt })
     }
+
+    /// What one lookup attempt (`AmpThreadLookupCache.run`) found. Distinct from a plain
+    /// `Match?` because a cache must never treat a lookup that could not answer the same as
+    /// one that answered "no thread": only `.found`/`.none` are safe to cache for the TTL —
+    /// `.unavailable` means try again next time, the same rule `KeychainHelper`'s token cache
+    /// applies to a transient Keychain read failure.
+    enum LookupOutcome: Equatable {
+        /// The lookup ran to completion and found a thread to offer.
+        case found(Match)
+        /// The lookup ran to completion and found no thread linked to this PR — a stable
+        /// negative, safe to cache.
+        case none
+        /// The lookup could not tell (amp not found, a timed-out process, a non-zero exit) —
+        /// never cached, so the next `refresh()` retries instead of treating a hiccup as a
+        /// confirmed miss for a full TTL window.
+        case unavailable
+    }
 }
 
 #if DEBUG
@@ -85,6 +102,10 @@ enum AmpThreadLookupChecks {
         """.utf8)
         assert(AmpThreadLookup.pick(AmpThreadLookup.parse(reversedJSON))?.id == "T-newer",
                "picks by timestamp, not by array position")
+
+        let sampleMatch = AmpThreadLookup.Match(id: "T-1", title: "x", updatedAt: Date(timeIntervalSince1970: 0))
+        assert(AmpThreadLookup.LookupOutcome.found(sampleMatch) == AmpThreadLookup.LookupOutcome.found(sampleMatch), "found round-trips as Equatable")
+        assert(AmpThreadLookup.LookupOutcome.none != AmpThreadLookup.LookupOutcome.unavailable, "none and unavailable are distinct cases — a cache must never conflate a confirmed miss with a lookup that could not answer")
 
         print("AMP THREAD LOOKUP CHECKS OK")
     }

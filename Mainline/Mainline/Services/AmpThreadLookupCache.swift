@@ -44,25 +44,39 @@ final class AmpThreadLookupCache: ObservableObject {
         guard !inFlight.contains(key) else { return }
         inFlight.insert(key)
         Task.detached(priority: .utility) { [weak self] in
-            let match = Self.run(repo: repo, number: number)
-            await self?.store(key: key, match: match)
+            let outcome = Self.run(repo: repo, number: number)
+            await self?.apply(key: key, outcome: outcome)
         }
     }
 
-    private func store(key: String, match: AmpThreadLookup.Match?) {
-        cache[key] = Entry(match: match, fetchedAt: Date())
+    /// Only `.found`/`.none` are written to the cache — a confirmed answer, good for the
+    /// TTL. `.unavailable` (amp not found yet, a timed-out process, a non-zero exit) is
+    /// deliberately NOT cached: it clears `inFlight` so the key is eligible again, but
+    /// leaves no entry, so the very next `refresh()` call (the picker's next render, or
+    /// reopening it) retries instead of reading a stale miss for up to `ttl` seconds. This
+    /// is what turned the reported bug — a cold-start `zsh -il` spawn plus the network
+    /// round-trip exceeding `timeout` — into "Continue session never appears for a minute"
+    /// instead of "appears a moment late".
+    private func apply(key: String, outcome: AmpThreadLookup.LookupOutcome) {
         inFlight.remove(key)
-        revision += 1
+        switch outcome {
+        case .found(let match):
+            cache[key] = Entry(match: match, fetchedAt: Date())
+            revision += 1
+        case .none:
+            cache[key] = Entry(match: nil, fetchedAt: Date())
+            revision += 1
+        case .unavailable:
+            break   // no cache write; next refresh() retries
+        }
     }
 
     private static func key(repo: String, number: Int) -> String { SessionRegistry.key(repo: repo, number: number) }
 
-    /// Runs the CLI and returns the thread to offer, or nil on any failure (no match, `amp`
-    /// not found, not signed in, timed out) — a lookup that can't answer is exactly a cache
-    /// miss, so the caller falls back to `SessionRegistry` the same way it would with no
-    /// lookup at all. Blocks the detached task it runs on, never the main actor.
-    nonisolated private static func run(repo: String, number: Int) -> AmpThreadLookup.Match? {
-        guard let ampPath = resolveAmpPath() else { return nil }
+    /// Runs the CLI and reports what it found. Blocks the detached task it runs on, never
+    /// the main actor.
+    nonisolated private static func run(repo: String, number: Int) -> AmpThreadLookup.LookupOutcome {
+        guard let ampPath = AmpPathCache.resolve() else { return .unavailable }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: ampPath)
         // `-n 5`: `pick` only ever needs the most-recently-updated match, but caps the
@@ -76,26 +90,64 @@ final class AmpThreadLookupCache: ObservableObject {
 
         let done = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in done.signal() }
-        guard (try? process.run()) != nil else { return nil }
+        guard (try? process.run()) != nil else { return .unavailable }
 
         // The capped query output is a handful of short JSON objects — far under a pipe's
         // buffer, so reading it only after the process ends can't deadlock here.
         if done.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
             _ = done.wait(timeout: .now() + 1)
-            return nil
+            return .unavailable
         }
-        guard process.terminationStatus == 0 else { return nil }
+        guard process.terminationStatus == 0 else { return .unavailable }
         let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-        return AmpThreadLookup.pick(AmpThreadLookup.parse(data))
+        guard let match = AmpThreadLookup.pick(AmpThreadLookup.parse(data)) else { return .none }
+        return .found(match)
+    }
+}
+
+/// Resolves and caches the `amp` binary's path for the app's lifetime, so only the very
+/// first lookup across the whole run ever pays for a `zsh -il` login-shell spawn — the
+/// second half of the reported bug: re-resolving on every single lookup meant a slow shell
+/// init (nvm, rbenv, a network check in `.zshrc`, …) ate into the 5s budget every time,
+/// not just once.
+///
+/// A `nonisolated` enum, not part of `AmpThreadLookupCache`, because `resolveAmpPath()` runs
+/// on a detached task, never the main actor, and a plain `static var` there would race.
+private enum AmpPathCache {
+    private final class Box: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: String??   // outer optional = "not yet resolved"; inner = the result
+        func get() -> String?? { lock.lock(); defer { lock.unlock() }; return value }
+        func set(_ v: String?) { lock.lock(); defer { lock.unlock() }; value = .some(v) }
+    }
+    private static let box = Box()
+    /// Same bound as `AmpThreadLookupCache.timeout`, duplicated so this file's two halves
+    /// don't need to agree on cross-type actor isolation for a `static let`.
+    private static let shellTimeout: TimeInterval = 5
+
+    /// `amp`'s path, resolved once and cached — including a cached "not found" (nil), so a
+    /// machine with no `amp` installed never repeats the shell fallback on every lookup
+    /// either. A genuinely transient resolution failure is not a case here: resolution
+    /// either finds a path or it doesn't; the *lookup* that uses the path is what can time
+    /// out transiently, and that failure is `AmpThreadLookup.LookupOutcome.unavailable`,
+    /// handled by the cache above, never by caching "no amp path" on a timeout.
+    static func resolve() -> String? {
+        if case .some(let cached) = box.get() { return cached }
+        let found = resolveAmpPath()
+        box.set(found)
+        return found
     }
 
     /// `amp` on PATH, checking the usual install locations first — a GUI app's environment
-    /// doesn't include a login shell's PATH additions (Homebrew, nvm, …), so those are
-    /// checked before falling back to asking a login shell directly.
-    nonisolated private static func resolveAmpPath() -> String? {
+    /// doesn't include a login shell's PATH additions (Homebrew, nvm, pipx, …), so those
+    /// are checked before falling back to asking a login shell directly. `~/.local/bin` is
+    /// where `pip install --user`, `pipx`, and several other installers put their binaries,
+    /// and is a common place for a user's own symlink to `amp` too.
+    private static func resolveAmpPath() -> String? {
         let candidates = [
             "\(NSHomeDirectory())/.amp/bin/amp",
+            "\(NSHomeDirectory())/.local/bin/amp",
             "/opt/homebrew/bin/amp",
             "/usr/local/bin/amp",
         ]
@@ -112,11 +164,11 @@ final class AmpThreadLookupCache: ObservableObject {
         guard (try? which.run()) != nil else { return nil }
 
         // A login shell can hang (a slow .zshrc, a network check it runs at startup);
-        // bound it the same way `run()` bounds the real CLI call, so a hung shell can't
-        // permanently wedge this PR's lookup (an un-timed `waitUntilExit()` would block
-        // this detached-task thread forever, and `inFlight` is only cleared once `run`
-        // returns — see the caller's `store`).
-        if done.wait(timeout: .now() + timeout) == .timedOut {
+        // bound it the same way the real CLI call is bounded, so a hung shell can't
+        // permanently wedge resolution. This path only ever runs once per launch now
+        // (the result, found or not, is cached above), so a slow-but-successful shell
+        // here no longer costs every later lookup its own timeout budget.
+        if done.wait(timeout: .now() + shellTimeout) == .timedOut {
             which.terminate()
             _ = done.wait(timeout: .now() + 1)
             return nil
