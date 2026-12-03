@@ -172,7 +172,9 @@ final class PRManager: ObservableObject {
 
     /// Renders `template` for `target` and starts its harness. Failures — including a
     /// harness whose command/url lacks `{{prompt}}` — surface as a toast, never silently.
-    func runPromptTemplate(_ template: PromptTemplate, on target: PromptTarget) {
+    /// `resumeSessionId` continues a recorded session (the picker's "Continue session"
+    /// choice) instead of starting fresh; nil for every other caller.
+    func runPromptTemplate(_ template: PromptTemplate, on target: PromptTarget, resumeSessionId: String? = nil) {
         let config = promptStore.config
         // A picker has already chosen a harness (`resolved(for:)`); otherwise use the default,
         // falling back to the first harness that can run.
@@ -184,7 +186,8 @@ final class PRManager: ObservableObject {
             // An issue prompt never checks out: `gh pr checkout` has no meaning for an issue.
             let summary = try PromptLauncher.run(
                 prompt: prompt, harnessKey: template.harness, checkout: target.runsCheckout(template.checkout),
-                repo: target.repoFullName, context: context, config: config, terminal: settings.promptTerminal)
+                repo: target.repoFullName, context: context, config: config, terminal: settings.promptTerminal,
+                resumeSessionId: resumeSessionId)
             TelemetryService.shared.recordTriageInteraction(
                 target.isIssue ? "run_prompt_template_issue"
                     : target.isStack ? "run_prompt_template_stack" : "run_prompt_template")
@@ -201,7 +204,9 @@ final class PRManager: ObservableObject {
     }
 
     /// Starts `harnessKey` with a free-typed prompt about `target` (no template, no checkout).
-    func runCustomPrompt(_ typed: String, harnessKey: String, on target: PromptTarget) {
+    /// `resumeSessionId` continues a recorded session instead of starting fresh; nil for
+    /// every caller except the picker's "Continue session" choice.
+    func runCustomPrompt(_ typed: String, harnessKey: String, on target: PromptTarget, resumeSessionId: String? = nil) {
         let config = promptStore.config
         do {
             if let error = PromptEngine.validate(harnessKey: harnessKey, config: config).first { throw error }
@@ -213,7 +218,8 @@ final class PRManager: ObservableObject {
             let prompt = PromptEngine.withStackContext(rendered, source: prefix, context: context)
             let summary = try PromptLauncher.run(
                 prompt: prompt, harnessKey: harnessKey, checkout: false,
-                repo: target.repoFullName, context: context, config: config, terminal: settings.promptTerminal)
+                repo: target.repoFullName, context: context, config: config, terminal: settings.promptTerminal,
+                resumeSessionId: resumeSessionId)
             TelemetryService.shared.recordTriageInteraction(
                 target.isIssue ? "run_custom_prompt_issue"
                     : target.isStack ? "run_custom_prompt_stack" : "run_custom_prompt")
