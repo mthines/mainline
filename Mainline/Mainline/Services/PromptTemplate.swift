@@ -167,7 +167,14 @@ struct PromptConfig: Codable, Equatable {
     /// known default harness keys; every other customization (`command`, `url`, `enabled`)
     /// is the user's own and untouched. A user who wants to opt a harness out of resuming
     /// keeps that choice: set `"resumeCommand": ""` explicitly and it decodes to a non-nil
-    /// empty string, which this never overwrites.
+    /// empty string, which this never overwrites. A default key entirely ABSENT from the
+    /// user's own `harnesses` (not merely missing `resumeCommand` on an existing object) is
+    /// not created here — `harnesses[key]?.resumeCommand = …` is a no-op through optional
+    /// chaining when `harnesses[key]` is nil — so that harness stays absent rather than
+    /// reappearing with just a `resumeCommand`. In practice this never happens:
+    /// `PromptTemplateStore.writeConfig` always re-serializes the whole in-memory struct, so
+    /// a saved `config.json` always carries every known harness key once Settings has ever
+    /// written it.
     private static func backfillingResumeCommand(_ harnesses: [String: HarnessConfig], default d: PromptConfig) -> [String: HarnessConfig] {
         var harnesses = harnesses
         for key in d.harnesses.keys {
@@ -1595,19 +1602,26 @@ enum PromptTemplateChecks {
         // with no such key at all — the whole `harnesses` dict is present, so it wins over
         // the default wholesale, and resumeCommand must be backfilled per-key or "Continue
         // session" can never work even when a thread is found (the regression this guards).
+        // Both amp's command deliberately differs from the default (so a regression that
+        // reset `command` to the default, rather than leaving it alone, would be caught),
+        // and claude's resumeCommand is already a REAL custom value (not nil, not ""), so
+        // the backfill's `== nil` guard is proven against an actual non-trivial value, not
+        // only the two edge cases below.
         let preResumeCommandJSON = Data("""
         {"harnesses":{
-            "amp":{"label":"Amp","command":"echo {{prompt}} | amp"},
-            "claude":{"label":"Claude","command":"claude {{prompt}}"},
+            "amp":{"label":"Amp","command":"my-custom-amp {{prompt}}"},
+            "claude":{"label":"Claude","command":"claude {{prompt}}","resumeCommand":"claude --resume {{session}} --custom {{prompt}}"},
             "mine":{"label":"Mine","command":"mine {{prompt}}"}
         }}
         """.utf8)
         let backfilled = try? JSONDecoder().decode(PromptConfig.self, from: preResumeCommandJSON)
-        assert(backfilled?.harnesses["amp"]?.resumeCommand == cfg.harnesses["amp"]?.resumeCommand
-               && backfilled?.harnesses["claude"]?.resumeCommand == cfg.harnesses["claude"]?.resumeCommand,
-               "a pre-existing config with no resumeCommand on amp/claude is backfilled from the default")
+        assert(backfilled?.harnesses["amp"]?.resumeCommand == cfg.harnesses["amp"]?.resumeCommand,
+               "a pre-existing config with no resumeCommand on amp is backfilled from the default")
+        assert(backfilled?.harnesses["claude"]?.resumeCommand == "claude --resume {{session}} --custom {{prompt}}",
+               "an already-present, real custom resumeCommand is never overwritten by the backfill")
         assert(backfilled?.harnesses["mine"]?.resumeCommand == nil, "a custom harness with no known default is left alone")
-        assert(backfilled?.harnesses["amp"]?.command == "echo {{prompt}} | amp", "the user's own command customization is untouched by the backfill")
+        assert(backfilled?.harnesses["amp"]?.command == "my-custom-amp {{prompt}}",
+               "the user's own command customization — deliberately NOT equal to the default's — is untouched by the backfill")
 
         // An explicit `"resumeCommand": ""` is a deliberate opt-out, kept as-is — distinct
         // from an absent key, which is what gets backfilled.
