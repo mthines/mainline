@@ -927,7 +927,7 @@ enum IssueHookChecks {
 }
 
 /// Self-checks for hooks on one named CI check. Each section prints a `CHECK HOOK <name> OK` line
-/// once its assertions hold; the sealed checks in `.agent/feat/check-hooks/checks.yaml` read them.
+/// once its assertions hold.
 enum CheckHookChecks {
     static func run() {
         func pr(_ id: String = "n1", checks: [CheckResult] = []) -> PRSnapshot {
