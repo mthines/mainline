@@ -11,6 +11,13 @@ Both hooks write the same file, `~/.config/mainline/sessions.json`, keyed by
 ID. Both write it atomically (temp file + rename), so they can run concurrently without
 corrupting it.
 
+**One-click install:** Mainline carries its own copy of both hook files, so you don't need
+this checkout at all — Settings → Prompts → **Session reuse** (behind feature flag
+`session-reuse`) has an **Install** / **Uninstall** button per agent, with a status
+(installed / not installed / outdated) and any error inline. It does exactly what the shell
+installers below do, in Swift. The rest of this file is for installing by hand, or from a
+checkout.
+
 ## Claude Code
 
 ```bash
@@ -61,9 +68,20 @@ thread's ID. It's a quiet background capture: no UI, no messages in the thread t
 
 ## Uninstalling
 
+Settings → Prompts → Session reuse → **Uninstall** does both of these for you. By hand:
+
 - Claude Code: remove the `PostToolUse` entry whose command points at
   `mainline-pr-capture-hook.py` from your `settings.json`, and delete the copied script.
 - Amp: delete `~/.config/amp/plugins/mainline-session-capture.ts`, then `plugins: reload`.
 
 Either way, `~/.config/mainline/sessions.json` is left alone — delete it yourself if you
 want to clear every recorded session.
+
+## App sandboxing
+
+Mainline carries no App Sandbox entitlement (see `Mainline.entitlements` — the same reason
+it can already reach the Keychain, the network, and `gh`), so the Settings installer writes
+to `~/.claude` and `~/.config/amp` with plain file APIs, exactly like the shell installers
+above. A sandboxed build would need `com.apple.security.temporary-exception.files.home-relative-path.read-write`
+entitlements for both paths (or a reinstated sandbox exception), since neither directory is
+reachable through a security-scoped bookmark a user picks interactively.

@@ -95,6 +95,7 @@ Templates are Markdown files in `~/.config/mainline/prompts/`, and hooks (templa
 | Hooks            | None    | Lists templates with an `on:` line; open one in your editor, **New Hook** creates an inactive starter, **Pause all hooks** and the countdown (0–120s) apply to every hook. See [Hooks](./agents.md#hooks). |
 | Harnesses        | Claude, Amp, Agent0 | Enable or disable each and order them; the first enabled one is the default. Every command or URL must contain `{{prompt}}`. |
 | Session reuse (flag `session-reuse`) | On | Offer "Continue session" in the Run Prompt picker for a PR with a recorded Claude Code / Amp session, preselected over starting fresh. See [Session reuse](./agents.md#session-reuse). |
+| Session reuse → Install/Uninstall | Not installed | One-click install for the Claude Code and Amp capture hooks, bundled in the app (no checkout needed): a status per agent (installed / not installed / outdated), an Install or Update button, Uninstall once installed, and errors shown inline. Installing the Amp plugin asks you to run `plugins: reload` in Amp. |
 
 ## Comments
 

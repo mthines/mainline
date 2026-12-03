@@ -10,6 +10,12 @@ struct PromptsSettingsView: View {
     /// The hook editor sheet: the template being edited and where it was opened from.
     @State private var sheet: SheetTarget?
 
+    /// Session-reuse capture-hook installer (`HookInstaller.swift`): current status, and the
+    /// error or follow-up note from the last Install/Uninstall click, per agent.
+    @State private var hookStatuses: [HookAgent: HookInstallStatus] = [:]
+    @State private var hookErrors: [HookAgent: String] = [:]
+    @State private var hookNotes: [HookAgent: String] = [:]
+
     private struct SheetTarget: Identifiable {
         let template: PromptTemplate
         let isNew: Bool
@@ -92,7 +98,10 @@ struct PromptsSettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .onAppear { store.reload() }
+        .onAppear {
+            store.reload()
+            refreshHookStatuses()
+        }
     }
 
     /// "press “A” in the deck" — or, when an upgrade left the key unbound because its
@@ -172,6 +181,103 @@ struct PromptsSettingsView: View {
                   systemImage: "info.circle")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            ForEach(HookAgent.allCases) { agent in
+                hookInstallRow(agent)
+            }
+        }
+        .buttonStyle(.borderless)
+    }
+
+    /// One row per capture-hook agent: its install status, an Install/Uninstall button, and
+    /// any error or follow-up note from the last click.
+    private func hookInstallRow(_ agent: HookAgent) -> some View {
+        let status = hookStatuses[agent] ?? .notInstalled
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(agent.displayName)
+                hookStatusChip(status)
+                Spacer()
+                if status != .installed {
+                    Button(status == .outdated ? "Update" : "Install") { installHook(agent) }
+                }
+                if status != .notInstalled {
+                    Button("Uninstall", role: .destructive) { uninstallHook(agent) }
+                }
+            }
+            Text(hookInstallCaption(agent, status: status))
+                .font(.caption).foregroundStyle(.secondary)
+            if let error = hookErrors[agent] {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if let note = hookNotes[agent] {
+                Label(note, systemImage: "info.circle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func hookStatusChip(_ status: HookInstallStatus) -> some View {
+        let color: Color = {
+            switch status {
+            case .notInstalled: return .secondary
+            case .installed: return .green
+            case .outdated: return .orange
+            }
+        }()
+        return Text(status.label).font(.caption2)
+            .padding(.horizontal, 7).padding(.vertical, 1)
+            .background(Capsule().fill(color.opacity(0.2)))
+            .foregroundStyle(color)
+    }
+
+    private func hookInstallCaption(_ agent: HookAgent, status: HookInstallStatus) -> String {
+        switch agent {
+        case .claude:
+            let path = HookInstaller.claudeHookDestination.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+            switch status {
+            case .notInstalled: return "Records which Claude Code session opened a PR, via a PostToolUse hook on Bash. Installs to \(path)."
+            case .installed: return "Installed at \(path), registered in ~/.claude/settings.json."
+            case .outdated: return "\(path) is out of date, or its settings.json entry is missing — Update brings it current."
+            }
+        case .amp:
+            let path = HookInstaller.ampPluginDestination.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+            switch status {
+            case .notInstalled: return "Records which Amp thread opened a PR, as a personal plugin on tool.result. Installs to \(path)."
+            case .installed: return "Installed at \(path)."
+            case .outdated: return "\(path) is out of date — Update brings it current."
+            }
+        }
+    }
+
+    private func refreshHookStatuses() {
+        for agent in HookAgent.allCases { hookStatuses[agent] = HookInstaller.status(for: agent) }
+    }
+
+    private func installHook(_ agent: HookAgent) {
+        hookErrors[agent] = nil
+        hookNotes[agent] = nil
+        switch HookInstaller.install(agent) {
+        case .success:
+            hookStatuses[agent] = HookInstaller.status(for: agent)
+            if agent == .amp {
+                hookNotes[agent] = "Run \"plugins: reload\" in Amp's command palette (or restart Amp) to pick it up."
+            }
+        case .failure(let error):
+            hookErrors[agent] = error.localizedDescription
+        }
+    }
+
+    private func uninstallHook(_ agent: HookAgent) {
+        hookErrors[agent] = nil
+        hookNotes[agent] = nil
+        switch HookInstaller.uninstall(agent) {
+        case .success:
+            hookStatuses[agent] = HookInstaller.status(for: agent)
+        case .failure(let error):
+            hookErrors[agent] = error.localizedDescription
         }
     }
 

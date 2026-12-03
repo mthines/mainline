@@ -80,6 +80,8 @@ Mainline/Mainline/                     ← Source root
 │   ├── StackEngine.swift        ← Pure stacked-PR detection: chains where `B.baseRefName == A.headRefName` (same repo) become a `Stack` (bottom→top); `detect(_:)` + `Index` (`stack(containing:)` / `isStacked` / `position(of:)`); `StackEngineChecks.run()` #if DEBUG
 │   ├── SnoozeStore.swift        ← @MainActor snooze wrapper over MainlineSettings
 │   ├── SessionRegistry.swift    ← Pure value type + its own load/save shell: `~/.config/mainline/sessions.json`, keyed `owner/repo#number` (case-insensitive repo), `{agent, sessionId, recordedAt}` entries capped + oldest-evicted like `HookRunLedger`; written by the Claude Code and Amp capture hooks (`hooks/`, flag `session-reuse`), read by `PromptEngine.continueSession` to offer and resume "Continue session" in the Run Prompt picker; `SessionRegistryChecks.run()` #if DEBUG
+│   ├── HookSettingsMerge.swift  ← Pure: merges/removes the one `PostToolUse` entry the Claude Code capture hook needs into/out of a `~/.claude/settings.json` JSON object (`[String: Any]` in, `[String: Any]` out — no Codable model for a user's arbitrary settings file), found by exact `command` match so re-installing never duplicates and every OTHER hook entry and top-level key is untouched; `HookSettingsMergeChecks.run()` #if DEBUG
+│   ├── HookInstaller.swift      ← One-click install/uninstall for the two session-capture hooks (`hooks/claude/pr-capture-hook.py`, `hooks/amp/mainline-session-capture.ts`) bundled into the app via a `hooks` folder reference in `PBXResourcesBuildPhase` (so this works with no repo checkout); `HookAgent` (claude/amp) + `HookInstallStatus` (notInstalled/installed/outdated — outdated covers a content mismatch against the bundled copy OR, for Claude, the script and the settings.json entry disagreeing on whether it's there) + `HookInstallError`; writes go through `Data.write(options: .atomic)` like `SessionRegistry.save()`; Claude Code's settings.json merge goes through the pure `HookSettingsMerge` above. No sandbox workaround needed — `Mainline.entitlements` carries no App Sandbox entitlement
 │   ├── GlobalHotKey.swift       ← Carbon global hotkey + MenuBarPopoverOpener
 │   ├── FeatureFlags/            ← Flag system ported from LoreKit (see "Feature flags" below, docs/feature-flags.md): `FeatureFlagSchema` (definitions + `validate`), `FeatureFlagRegistry` (the one hand-authored list; holds `session-reuse`), `FeatureFlagBucketing` (FNV-1a over UTF-16), `FeatureFlagProvider` (pure: override → split → static), `FeatureFlagClient.shared` (wires overrides, targeting key, telemetry), `FeatureFlagAccess` (owner gating); `FeatureFlagChecks.run()` #if DEBUG
 │   └── TelemetryService.swift   ← Opt-in OTel singleton (no-op when disabled); `recordFlagEvaluation`
@@ -94,7 +96,7 @@ Mainline/Mainline/                     ← Source root
     ├── CommentPickerView.swift   ← Panel-level type-to-filter picker (↑/↓ ↵ Esc) over the comments scoped to ONE PR's repo + a "Post as typed" row; previews the exact text ↵ will post; opened by the `addComment` key (default W) or the row menu's "Comment ▸ Search / Custom Comment…"
     ├── CommentsSettingsView.swift← Settings → Comments: list + editor (name, scope, when, priority, body), New / Open Folder / Reload
     ├── HookEditorSheet.swift     ← ONE sheet for hooks and templates (When rows of thing + outcome pills, Which PRs, prompt preview, collapsed Advanced, amber consent line); layout only, logic is in `PRHookEngine`/`PromptEngine`
-    ├── PromptsSettingsView.swift ← Settings → Prompts: terminal picker, template list + editor (New / Open Folder / Reload; harness picker + "Also offer on" toggles + per-harness prompt fields), harness status, Open config.json
+    ├── PromptsSettingsView.swift ← Settings → Prompts: terminal picker, template list + editor (New / Open Folder / Reload; harness picker + "Also offer on" toggles + per-harness prompt fields), harness status, Open config.json; Session reuse section (flag `session-reuse`) adds a per-agent (Claude Code, Amp) `HookInstaller` row: status chip (installed/not installed/outdated), Install/Update + Uninstall buttons, inline error and follow-up note (the Amp row's note is the `plugins: reload` reminder)
     ├── KeyboardShortcutsView.swift ← Configurable deck/peek shortcuts UI: per-action `InAppShortcutRecorder`, clash detection, Reset All button
     ├── MenuBarIconView.swift     ← Dynamic badge: MenuBarBadge enum → SF Symbol + tint
     ├── TriageDeckView.swift      ← Keyboard triage (J/K/Space/↵/E/A/W/M/T/R/S/N/X/V/D/Q/C/P/F/⌘Z) + TriageAction enum + per-row context menus (`rowContextMenu` for deck + Postponed rows, `doneRowContextMenu` for Done rows; see "Write actions") + hover-revealed section-header and stack-header copy button (`copyPRList` → `PRListExport`) + first-responder KeyCaptureView; deck keys are user-configurable via settings.shortcutBindings; Inbox mode: role sections (yourPRs / needsYourReview) + collapsed Muted group; Q toggles per-PR manual mute (settings.inboxMuteOverrides); T marks draft PR ready for review (draft-only, write-gated, plain toast); P pins/unpins the focused PR (floats it to the top of its group, `settings.pinnedNodeIds`); F opens the search bar (flat results view, `searchMode`, once a query is typed) `W` opens the comment picker (`addComment`, write-gated); right-click Comment submenu (`commentMenu`, confirms via alert).
@@ -269,18 +271,26 @@ Every new Swift source file **must** appear in all three places:
 
 Missing any one silently breaks the build with no obvious error.
 
+A non-Swift resource that must ship inside the app bundle (e.g. the `hooks` folder, read by
+`HookInstaller` via `Bundle.main.resourceURL`) instead needs a **folder reference**:
+`PBXFileReference` with `lastKnownFileType = folder` (not a `PBXGroup`, which only organizes
+the Xcode navigator and copies nothing), plus the matching `PBXBuildFile` + entry in
+`PBXResourcesBuildPhase` (not `PBXSourcesBuildPhase`). Xcode copies the whole directory as a
+unit into `Contents/Resources/`, preserving its internal structure — `hooks/claude/*.py`
+ends up at `Contents/Resources/hooks/claude/*.py`, not flattened.
+
 ### Thread model
 `PRManager`, `PRPoller`, `PRStateStore`, `SnoozeStore` are all `@MainActor`. Background work (Keychain, URLSession, JSON I/O) uses `Task.detached` and bridges back via the async boundary.
 
 ### Pure-shell pattern
-Pure logic (no I/O): `PRDiffEngine`, `TriageClassifier`, `SensitivePathMatcher` — testable without mocks.
-Impure shell (I/O or state): `PRStateStore`, `SnoozeStore` — own persistence.
+Pure logic (no I/O): `PRDiffEngine`, `TriageClassifier`, `SensitivePathMatcher`, `HookSettingsMerge` — testable without mocks.
+Impure shell (I/O or state): `PRStateStore`, `SnoozeStore`, `HookInstaller` — own persistence.
 
 There is **no XCTest target**. The testing surface is `#if DEBUG` self-check
 functions on pure types, all invoked from `AppDelegate.applicationDidFinishLaunching`:
 `InboxMuteEngine.runSelfChecks()`, `PRSearchFilter.runSelfChecks()`, `PRClassificationChecks.run()`,
 `AttentionPolicyChecks.run()`, `NotificationRoutingChecks.run()`, `StackEngineChecks.run()`,
-`PanelBackdropChecks.run()`, `PRListExportChecks.run()`, `PRHookChecks.run()`, `IssueHookChecks.run()`, `CheckHookChecks.run()`, `PromptTemplateChecks.run()`, `CommentTemplateChecks.run()`, `IssueChecks.run()`, `KeyHintChecks.run()`, `FeatureFlagChecks.run()`, `RateLimitChecks.run()`, `PollPacingChecks.run()`, `FinishedQuery.runSelfChecks()`. Add new pure logic's
+`PanelBackdropChecks.run()`, `PRListExportChecks.run()`, `PRHookChecks.run()`, `IssueHookChecks.run()`, `CheckHookChecks.run()`, `PromptTemplateChecks.run()`, `CommentTemplateChecks.run()`, `IssueChecks.run()`, `KeyHintChecks.run()`, `FeatureFlagChecks.run()`, `RateLimitChecks.run()`, `PollPacingChecks.run()`, `FinishedQuery.runSelfChecks()`, `SessionRegistryChecks.run()`, `HookSettingsMergeChecks.run()`. Add new pure logic's
 assertions to one of these (or a sibling enum in the same file) rather than introducing a
 test framework. Keeping the decision table pure — `PREvent.migratedPolicy(from:storedVersion:)`,
 `NotificationService.classify(...)` — is what makes it assertable at all.

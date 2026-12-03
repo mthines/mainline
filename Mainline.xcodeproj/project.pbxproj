@@ -74,6 +74,9 @@
 		PC00000000000000000000E3 /* IssueStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000000E3 /* IssueStore.swift */; };
 		PC00000000000000000000E4 /* IssuesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000000E4 /* IssuesSettingsView.swift */; };
 		PC00000000000000000000E5 /* IssuesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000000E5 /* IssuesView.swift */; };
+		PC000000000000000000HK01 /* HookInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000HK01 /* HookInstaller.swift */; };
+		PC000000000000000000HK02 /* HookSettingsMerge.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000HK02 /* HookSettingsMerge.swift */; };
+		PC000000000000000000HK03 /* hooks in Resources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000HK03 /* hooks */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -143,6 +146,9 @@
 		PF00000000000000000000E3 /* IssueStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssueStore.swift; sourceTree = "<group>"; };
 		PF00000000000000000000E4 /* IssuesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssuesSettingsView.swift; sourceTree = "<group>"; };
 		PF00000000000000000000E5 /* IssuesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssuesView.swift; sourceTree = "<group>"; };
+		PF000000000000000000HK01 /* HookInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HookInstaller.swift; sourceTree = "<group>"; };
+		PF000000000000000000HK02 /* HookSettingsMerge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HookSettingsMerge.swift; sourceTree = "<group>"; };
+		PF000000000000000000HK03 /* hooks */ = {isa = PBXFileReference; lastKnownFileType = folder; path = hooks; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -164,6 +170,7 @@
 			children = (
 				PG0000000000000000000002 /* Mainline */,
 				PG0000000000000000000007 /* Products */,
+				PF000000000000000000HK03 /* hooks */,
 			);
 			sourceTree = "<group>";
 		};
@@ -238,6 +245,8 @@
 				PF00000000000000000000E2 /* IssueDiffEngine.swift */,
 				PF00000000000000000000E3 /* IssueStore.swift */,
 				PF000000000000000000A901 /* PromptTemplate.swift */,
+				PF000000000000000000HK01 /* HookInstaller.swift */,
+				PF000000000000000000HK02 /* HookSettingsMerge.swift */,
 				PG0000000000000000000FF0 /* FeatureFlags */,
 			);
 			path = Services;
@@ -348,6 +357,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				PC000000000000000000000E /* Assets.xcassets in Resources */,
+				PC000000000000000000HK03 /* hooks in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -415,6 +425,8 @@
 				PC00000000000000000000E4 /* IssuesSettingsView.swift in Sources */,
 				PC00000000000000000000E5 /* IssuesView.swift in Sources */,
 				PC000000000000000000A901 /* PromptTemplate.swift in Sources */,
+				PC000000000000000000HK01 /* HookInstaller.swift in Sources */,
+				PC000000000000000000HK02 /* HookSettingsMerge.swift in Sources */,
 				OT00000000000000000000B1 /* TelemetryService.swift in Sources */,
 				OT00000000000000000000B2 /* TelemetryOptInBanner.swift in Sources */,
 				OT00000000000000000000B3 /* TelemetryDetailsSheet.swift in Sources */,
