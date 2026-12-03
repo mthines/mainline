@@ -55,12 +55,15 @@ enum HookInstallStatus: Equatable {
 
 enum HookInstallError: LocalizedError {
     case bundledResourceMissing(String)
+    case malformedSettingsFile
     case io(String, Error)
 
     var errorDescription: String? {
         switch self {
         case .bundledResourceMissing(let name):
             return "Mainline isn't carrying its own copy of \(name) — reinstall the app."
+        case .malformedSettingsFile:
+            return "~/.claude/settings.json isn't valid JSON, so it wasn't touched — fix it by hand, then try again."
         case .io(let action, let error):
             return "Couldn't \(action): \(error.localizedDescription)"
         }
@@ -85,9 +88,14 @@ enum HookInstaller {
 
     /// The exact command string the Claude Code `PostToolUse` entry carries, and how an
     /// existing entry (ours, from any earlier install) is found — same rule as
-    /// `install-claude-hook.sh`'s jq filter (`index($cmd)`).
+    /// `install-claude-hook.sh`'s jq filter (`index($cmd)`). Resolved through
+    /// `resolvingSymlinksInPath()`, matching the shell installer's own `cd "$HOOKS_DIR" &&
+    /// pwd` canonicalization: `~` can be reached through a symlinked or firmlinked path that
+    /// differs from `FileManager.homeDirectoryForCurrentUser`'s raw string, and an
+    /// unresolved mismatch here would make this installer never recognize an entry the shell
+    /// script already wrote, duplicating the PostToolUse entry instead of replacing it.
     private static func claudeCommand() -> String {
-        "python3 \"\(claudeHookDestination.path)\""
+        "python3 \"\(claudeHookDestination.resolvingSymlinksInPath().path)\""
     }
 
     // MARK: Bundled resources
@@ -128,7 +136,12 @@ enum HookInstaller {
     private static func claudeStatus() -> HookInstallStatus {
         let fm = FileManager.default
         let scriptExists = fm.fileExists(atPath: claudeHookDestination.path)
-        let entryPresent = HookSettingsMerge.hasEntry(readClaudeSettings(), command: claudeCommand())
+        // A settings.json that exists but won't parse means the entry can't be confirmed
+        // either way; `.outdated` is the honest answer (not `.installed`, which would hide
+        // the problem, and not `.notInstalled`, which would offer to merge into it — see
+        // `readClaudeSettings`'s doc comment for why that merge must never happen silently).
+        guard let settings = readClaudeSettingsForStatus() else { return .outdated }
+        let entryPresent = HookSettingsMerge.hasEntry(settings, command: claudeCommand())
         guard scriptExists || entryPresent else { return .notInstalled }
         guard scriptExists, entryPresent else { return .outdated }
         guard let bundled = bundledData(for: .claude),
@@ -159,10 +172,13 @@ enum HookInstaller {
             return .failure(.bundledResourceMissing(bundledResourceName(for: .claude)))
         }
         do {
+            let current = try readClaudeSettings()
             try writeExecutable(bundled, to: claudeHookDestination)
-            let merged = HookSettingsMerge.installing(readClaudeSettings(), command: claudeCommand())
+            let merged = HookSettingsMerge.installing(current, command: claudeCommand())
             try writeJSON(merged, to: claudeSettingsURL)
             return .success(())
+        } catch let error as HookInstallError {
+            return .failure(error)
         } catch {
             return .failure(.io("install the Claude Code hook", error))
         }
@@ -191,12 +207,14 @@ enum HookInstaller {
 
     private static func uninstallClaude() -> Result<Void, HookInstallError> {
         do {
-            let removed = HookSettingsMerge.uninstalling(readClaudeSettings(), command: claudeCommand())
+            let removed = HookSettingsMerge.uninstalling(try readClaudeSettings(), command: claudeCommand())
             try writeJSON(removed, to: claudeSettingsURL)
             if FileManager.default.fileExists(atPath: claudeHookDestination.path) {
                 try FileManager.default.removeItem(at: claudeHookDestination)
             }
             return .success(())
+        } catch let error as HookInstallError {
+            return .failure(error)
         } catch {
             return .failure(.io("uninstall the Claude Code hook", error))
         }
@@ -215,18 +233,30 @@ enum HookInstaller {
 
     // MARK: File I/O
 
-    /// `~/.claude/settings.json` as a JSON object, or `[:]` when it doesn't exist, is empty,
-    /// or isn't a JSON object (callers merge into `[:]` rather than fail, same as the shell
-    /// installer's `[[ ! -f ]] → echo '{}'`). A genuinely malformed existing file is left
-    /// alone on write only if parsing it is also what callers do before writing — which it
-    /// is: every write here goes through `HookSettingsMerge`, which operates on this same
-    /// best-effort snapshot, so a malformed file is replaced with a fresh one carrying just
-    /// our entry rather than aborting the install.
-    private static func readClaudeSettings() -> [String: Any] {
-        guard let data = try? Data(contentsOf: claudeSettingsURL),
-              let object = try? JSONSerialization.jsonObject(with: data),
-              let dict = object as? [String: Any] else { return [:] }
+    /// `~/.claude/settings.json` as a JSON object: `[:]` when the file doesn't exist (the
+    /// shell installer's own `[[ ! -f ]] → echo '{}'`), its parsed contents otherwise.
+    /// Throws `.malformedSettingsFile` when the file EXISTS but fails to parse as a JSON
+    /// object, rather than silently substituting `[:]` — a hand-edited settings.json with a
+    /// typo is common, and every write here goes through `HookSettingsMerge`, which operates
+    /// on whatever this returns, so treating "can't parse" the same as "empty" would merge
+    /// our entry into `[:]` and write THAT over the user's file, discarding every other key
+    /// (model, env, permissions, unrelated hooks…) they had — reported as a successful
+    /// install. Throwing here instead means install/uninstall surfaces that as an error and
+    /// never touches the file.
+    private static func readClaudeSettings() throws -> [String: Any] {
+        guard let data = try? Data(contentsOf: claudeSettingsURL) else { return [:] }
+        guard let object = try? JSONSerialization.jsonObject(with: data),
+              let dict = object as? [String: Any] else { throw HookInstallError.malformedSettingsFile }
         return dict
+    }
+
+    /// Best-effort read for `status(for:)`, which must return one of the three
+    /// `HookInstallStatus` cases and never throw: a `nil` here (the file exists but is
+    /// unparsable) is treated as "can't confirm the settings.json entry", which folds into
+    /// `.outdated` in `claudeStatus()` so Settings surfaces it as needing attention rather
+    /// than silently reporting `.installed` or `.notInstalled`.
+    private static func readClaudeSettingsForStatus() -> [String: Any]? {
+        try? readClaudeSettings()
     }
 
     private static func writeJSON(_ object: [String: Any], to url: URL) throws {
