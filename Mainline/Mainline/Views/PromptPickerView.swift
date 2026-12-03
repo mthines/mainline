@@ -93,11 +93,14 @@ struct PromptPickerView: View {
     private static let askChoiceKey = "\u{0}ask"
 
     /// Harnesses ←/→ can pick for a template row (never empty: a broken template shows its
-    /// one). "Continue session" leads when available, so it is the default pick.
+    /// one). "Continue session" leads, as the default pick, only when the recorded agent is
+    /// one of THIS template's own harnesses — offering it for an unrelated agent would run
+    /// a prompt body the template never wrote for that harness (`harnessBodies`).
     private func choices(_ t: PromptTemplate) -> [String] {
         let runnable = PromptEngine.runnableHarnesses(t, config: store.config)
         let base = runnable.isEmpty ? [t.harness] : runnable
-        return continueSession != nil ? [PromptEngine.continueSessionHarnessKey] + base : base
+        guard let session = continueSession, base.contains(session.agent) else { return base }
+        return [PromptEngine.continueSessionHarnessKey] + base
     }
 
     private func chosenHarness(_ t: PromptTemplate) -> String {
