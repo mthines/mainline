@@ -19,7 +19,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
     case comments
     case privacy
     case help
-    case developer
+    case experiments
 
     var id: String { rawValue }
 
@@ -37,7 +37,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .comments:      return "Comments"
         case .privacy:       return "Privacy"
         case .help:          return "Help"
-        case .developer:     return "Developer"
+        case .experiments:   return "Experiments"
         }
     }
 
@@ -55,7 +55,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .comments:      return "text.bubble"
         case .privacy:       return "hand.raised.fill"
         case .help:          return "questionmark.circle.fill"
-        case .developer:     return "hammer"
+        case .experiments:   return "flask"
         }
     }
 }
@@ -135,12 +135,9 @@ struct SettingsView: View {
         }
     }
 
-    /// The Developer pane (flag overrides) is only listed for DEBUG builds or an owner login.
+    /// Every pane, Experiments included, is listed for every user.
     private var visibleCategories: [SettingsCategory] {
-        let showDeveloper = FeatureFlagAccess.developerPaneVisible(
-            login: settings.githubUsername, allowlist: settings.featureFlagOwnerLogins
-        )
-        return SettingsCategory.allCases.filter { $0 != .developer || showDeveloper }
+        SettingsCategory.allCases
     }
 
     // MARK: - Detail pane routing
@@ -168,7 +165,7 @@ struct SettingsView: View {
                 case .comments:      CommentsSettingsView(settings: settings, store: manager.commentStore)
                 case .privacy:       privacySection
                 case .help:          helpSection
-                case .developer:     DeveloperSettingsView(settings: settings)
+                case .experiments:   ExperimentsSettingsView(settings: settings)
                 }
             }
             .formStyle(.grouped)

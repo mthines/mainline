@@ -62,7 +62,7 @@ When a PR is opened from a Claude Code session or an Amp thread, Mainline can co
 that same session the next time you run a prompt on it, instead of always starting a
 fresh one.
 
-- **Behind a feature flag:** turn on `session-reuse` in Settings → Developer, then turn on
+- **Behind a feature flag:** turn on `session-reuse` in Settings → Experiments, then turn on
   **Offer "Continue session" when one was recorded** in Settings → Prompts (on by
   default once the flag is on). Off, Mainline behaves exactly as it always has.
 - **Finding the session, for Amp:** Mainline searches for threads you own with

@@ -1,14 +1,13 @@
 import SwiftUI
 
-// MARK: - DeveloperSettingsView
+// MARK: - ExperimentsSettingsView
 
-/// Settings → Developer: every registered feature flag with the variant it currently
+/// Settings → Experiments: every registered feature flag with the variant it currently
 /// resolves to and why, plus a per-flag override picker and "Reset All Overrides".
 ///
-/// Shown only in DEBUG builds or to an owner login (`FeatureFlagAccess.developerPaneVisible`),
-/// which is how code ships to production dark and is seen by its owner first. Overrides
-/// live in `MainlineSettings.featureFlagOverrides` and win over any experiment split.
-struct DeveloperSettingsView: View {
+/// Listed for every user. Code ships to production dark and anyone may opt in here, at
+/// their own risk. Overrides live in `MainlineSettings.featureFlagOverrides` and win over any experiment split.
+struct ExperimentsSettingsView: View {
     @ObservedObject var settings: MainlineSettings
 
     private let client = FeatureFlagClient.shared
@@ -64,7 +63,15 @@ struct DeveloperSettingsView: View {
     }
 
     var body: some View {
-        Section("Feature Flags") {
+        Section("Experiments") {
+            Label {
+                Text("You can turn these on, but use them with care. They are experimental features and might break Mainline.")
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            .font(.callout)
+
             Text("Override a flag on this Mac only. An override beats any experiment split and the registry default; it never changes what other users see.")
                 .font(.caption)
                 .foregroundStyle(.secondary)

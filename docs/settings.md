@@ -3,7 +3,7 @@
 Every setting Mainline exposes, grouped by its pane in the Settings window.
 Open Settings from the panel or with the standard `⌘,` shortcut.
 
-The panes are **GitHub**, **Notifications**, **Inbox**, **Menu Bar**, **Appearance**, **Keyboard**, **Prompts**, **Privacy**, and **Help**.
+The panes are **GitHub**, **Notifications**, **Inbox**, **Menu Bar**, **Appearance**, **Keyboard**, **Prompts**, **Privacy**, **Help**, and **Experiments**.
 
 ## GitHub
 
@@ -128,6 +128,10 @@ See [Telemetry](./telemetry.md).
 A read-only FAQ.
 It explains how Mainline decides which group a PR lands in.
 The same logic is documented in [The panel](./the-panel.md).
+
+## Experiments
+
+Lists every registered feature flag, the variant it currently resolves to and why, and a per-flag override picker. The pane is visible to everyone. You can turn an experiment on, but use it with care: these are experimental features and might break Mainline. An override only affects this Mac, and **Reset All Overrides** puts every flag back to its default. See [Feature flags](./feature-flags.md).
 
 ## Where settings are stored
 
