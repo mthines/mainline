@@ -58,7 +58,7 @@ final class FeatureFlagClient {
         )
     }
 
-    /// Every flag in the registry, for the Developer pane.
+    /// Every flag in the registry, for the Experiments pane.
     var definitions: [FlagDefinition] { registry }
 
     /// Resolves a flag and records the evaluation.
@@ -68,7 +68,7 @@ final class FeatureFlagClient {
         return resolution
     }
 
-    /// Resolves without a telemetry record — for the Developer pane, which lists flags
+    /// Resolves without a telemetry record — for the Experiments pane, which lists flags
     /// rather than exposing a user to them.
     func resolveWithoutRecording(_ key: String) -> FlagResolution {
         FeatureFlagProvider.resolve(key, registry: registry, overrides: overrides(), targetingKey: targetingKey)
