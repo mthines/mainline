@@ -34,21 +34,6 @@ struct PromptsSettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
 
-        Section("Terminal") {
-            Picker("Open CLI harnesses in", selection: $settings.promptTerminal) {
-                ForEach(PromptTerminal.allCases) { terminal in
-                    Text(terminal.displayName + (terminal.isInstalled ? "" : " — not installed"))
-                        .tag(terminal)
-                }
-            }
-            Label("Web harnesses always open in your browser.", systemImage: "info.circle")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-
-        if sessionReuse { sessionReuseSection }
-
-        hooksSection
-
         Section("Templates") {
             if store.templates.isEmpty {
                 Text("No templates yet.").foregroundStyle(.secondary)
@@ -67,6 +52,8 @@ struct PromptsSettingsView: View {
             Text(store.promptsDirectory.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
                 .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
         }
+
+        hooksSection
 
         Section("Harnesses & repositories") {
             let ordered = store.config.orderedHarnesses
@@ -102,6 +89,19 @@ struct PromptsSettingsView: View {
             store.reload()
             refreshHookStatuses()
         }
+
+        Section("Terminal") {
+            Picker("Open CLI harnesses in", selection: $settings.promptTerminal) {
+                ForEach(PromptTerminal.allCases) { terminal in
+                    Text(terminal.displayName + (terminal.isInstalled ? "" : " — not installed"))
+                        .tag(terminal)
+                }
+            }
+            Label("Web harnesses always open in your browser.", systemImage: "info.circle")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+
+        if sessionReuse { sessionReuseSection }
     }
 
     /// "press “A” in the deck" — or, when an upgrade left the key unbound because its

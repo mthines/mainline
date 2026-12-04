@@ -63,9 +63,8 @@ struct PromptPickerView: View {
             .filter { matching.contains($0.template.fileName) }
             .map { Item.template($0.template, reason: $0.reason) }
         let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !typed.isEmpty else { return templates }
-        guard let harness = store.config.enabledHarnesses.first(where: { $0.key == chosenAskHarness }) else { return templates }
-        return templates + [.custom(harnessKey: harness.key, label: harness.value.label, text: typed)]
+        guard !typed.isEmpty, let key = chosenAskHarness else { return templates }
+        return templates + [.custom(harnessKey: key, label: harnessLabel(key), text: typed)]
     }
 
     /// The session this PR can resume, when the `session-reuse` flag and
@@ -147,7 +146,7 @@ struct PromptPickerView: View {
                 return (.template(t.resolved(for: session.agent), reason: reason), session.sessionId)
             }
             return (.template(t.resolved(for: chosen), reason: reason), nil)
-        case .custom(let key, let label, let text):
+        case .custom(let key, _, let text):
             let live = PromptEngine.askHarnessKey(picked: chosenAskHarness, row: key, enabled: askChoices)
             if live == PromptEngine.continueSessionHarnessKey, let session = continueSession,
                let harness = store.config.harnesses[session.agent] {
@@ -262,12 +261,10 @@ struct PromptPickerView: View {
                     .foregroundStyle(problem != nil ? Color.orange : (reason != nil ? Color.accentColor : Color.secondary))
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
-                    // Name on the left, harness chips pinned right: chips never shrink,
-                    // the name gives way first, so a narrow panel can't squash the chips.
                     HStack(spacing: 8) {
                         Text(t.name).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: 4)
-                        if problem == nil { harnessChips(t).fixedSize() }
+                        if problem == nil { chips(choices(t), chosen: chosenHarness(t)) }
                     }
                     Text(problem?.localizedDescription ?? subtitle(t, reason: reason))
                         .font(.caption)
@@ -280,7 +277,7 @@ struct PromptPickerView: View {
                     HStack(spacing: 8) {
                         Text("Ask").lineLimit(1)
                         Spacer(minLength: 4)
-                        chips(askChoices, chosen: key).fixedSize()
+                        chips(askChoices, chosen: key)
                     }
                     Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                 }
@@ -303,26 +300,8 @@ struct PromptPickerView: View {
             ? "Continues the recorded session" : "Runs on \(harnessLabel(chosen))"
     }
 
-    /// One chip per harness the template can run on; the chosen one is highlighted, so a
-    /// single-harness template reads as its plain label.
-    @ViewBuilder
-    private func harnessChips(_ t: PromptTemplate) -> some View {
-        chips(choices(t), chosen: chosenHarness(t))
-    }
-
-    @ViewBuilder
     private func chips(_ all: [String], chosen: String) -> some View {
-        if all.count == 1 {
-            Text(harnessLabel(chosen)).font(.caption).foregroundStyle(.secondary)
-        } else {
-            ForEach(all, id: \.self) { key in
-                Text(harnessLabel(key))
-                    .font(.caption)
-                    .foregroundStyle(key == chosen ? Color.primary : Color.secondary)
-                    .padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(key == chosen ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08), in: Capsule())
-            }
-        }
+        HarnessChipStrip(keys: all, chosen: chosen, label: harnessLabel)
     }
 
     /// Footer: the keys that work right now. ←/→ only appear while the highlighted row
@@ -438,6 +417,90 @@ struct PromptPickerView: View {
     }
 }
 
+private struct HarnessChipStrip: View {
+    let keys: [String]
+    let chosen: String
+    let label: (String) -> String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var contentFrame = CGRect.zero
+
+    private let viewportWidth: CGFloat = 140
+    private let fadeWidth: CGFloat = 12
+
+    var body: some View {
+        if keys.count == 1 {
+            Text(label(chosen)).font(.caption).foregroundStyle(.secondary).fixedSize()
+        } else if keys.count == 2 {
+            chipRow.fixedSize()
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    chipRow
+                        .frame(minWidth: viewportWidth, alignment: .trailing)
+                        .onGeometryChange(for: CGRect.self) { geometry in
+                            geometry.frame(in: .named("harnessChipViewport"))
+                        } action: { frame in
+                            let firstLayout = contentFrame.isEmpty
+                            contentFrame = frame
+                            if firstLayout, chosen != keys.first {
+                                proxy.scrollTo(chosen, anchor: .center)
+                            }
+                        }
+                }
+                .coordinateSpace(name: "harnessChipViewport")
+                .scrollIndicators(.never, axes: .horizontal)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: viewportWidth)
+                .mask { edgeMask }
+                .onDisappear { contentFrame = .zero }
+                .onChange(of: keys) { _ in
+                    proxy.scrollTo(chosen, anchor: .center)
+                }
+                .onChange(of: chosen) { key in
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 1)) {
+                        proxy.scrollTo(key, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+
+    private var chipRow: some View {
+        HStack(spacing: 8) {
+            ForEach(keys, id: \.self) { key in
+                let fullLabel = label(key)
+                Text(key == PromptEngine.continueSessionHarnessKey ? "Continue" : fullLabel)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: keys.count > 2 ? viewportWidth - 2 * fadeWidth - 12 : nil)
+                    .foregroundStyle(key == chosen ? Color.primary : Color.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(key == chosen ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08), in: Capsule())
+                    .help(fullLabel)
+                    .accessibilityLabel(Text(fullLabel))
+                    .accessibilityAddTraits(key == chosen ? .isSelected : [])
+                    .id(key)
+            }
+        }
+    }
+
+    private var edgeMask: some View {
+        HStack(spacing: 0) {
+            if contentFrame.minX < -0.5 {
+                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: fadeWidth)
+            }
+            Color.black
+            if contentFrame.maxX > viewportWidth + 0.5 {
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: fadeWidth)
+            }
+        }
+    }
+}
 
 // MARK: - Menu for issue targets
 
