@@ -52,7 +52,9 @@ struct PromptPickerView: View {
         return t
     }
 
-    private var items: [Item] {
+    private typealias ResumableSession = (agent: String, sessionId: String)
+
+    private func items(session: ResumableSession?) -> [Item] {
         // Filter by the query, then keep suggested-first order (so ↵ on an empty query
         // runs the best fit for this PR's state).
         let applicable = store.templates.filter { $0.subject.covers(target.subject) }
@@ -63,20 +65,24 @@ struct PromptPickerView: View {
             .filter { matching.contains($0.template.fileName) }
             .map { Item.template($0.template, reason: $0.reason) }
         let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !typed.isEmpty, let key = chosenAskHarness else { return templates }
+        guard !typed.isEmpty, let key = chosenAskHarness(in: askChoices(session: session)) else { return templates }
         return templates + [.custom(harnessKey: key, label: harnessLabel(key), text: typed)]
     }
 
+    private var ampRequest: AmpThreadLookup.Request? {
+        guard FeatureFlagRegistry.sessionReuseEnabled, settings.offerSessionContinuation,
+              store.config.harnesses["amp"]?.canResumeSession == true,
+              let (repo, number) = target.resumableRepoNumber else { return nil }
+        return AmpThreadLookup.Request(repo: repo, number: number)
+    }
+
     /// The session this PR can resume, when the `session-reuse` flag and
-    /// `offerSessionContinuation` both allow it: the Amp thread Mainline asked Amp about
-    /// (`ampThreadLookup`, kicked off in `onAppear` below) when one was found, else the
+    /// `offerSessionContinuation` both allow it: the cached Amp thread when one was found, else the
     /// local capture-hook registry — Claude Code's only source, and Amp's fallback. The
     /// registry read is a small file a capture hook outside Mainline may have just written,
     /// and this picker is short-lived, so there is nothing to cache that part against.
-    private var continueSession: (agent: String, sessionId: String)? {
-        let ampThreadId = target.resumableRepoNumber.flatMap {
-            ampThreadLookup.match(repo: $0.repo, number: $0.number)?.id
-        }
+    private var continueSession: ResumableSession? {
+        let ampThreadId = ampRequest.flatMap { ampThreadLookup.match($0)?.id }
         return PromptEngine.continueSession(
             for: target,
             enabled: FeatureFlagRegistry.sessionReuseEnabled && settings.offerSessionContinuation,
@@ -91,28 +97,24 @@ struct PromptPickerView: View {
     /// this Mac", …) once it's done — so a user whose lookup never offers "Continue
     /// session" can tell WHY instead of a picker that silently looks the same as with the
     /// flag off.
-    private var ampLookupStatus: String? {
-        guard FeatureFlagRegistry.sessionReuseEnabled && settings.offerSessionContinuation,
-              continueSession == nil, let (repo, number) = target.resumableRepoNumber
-        else { return nil }
-        if ampThreadLookup.isLoading(repo: repo, number: number) { return "Checking Amp for a session to continue…" }
-        guard let diagnostic = ampThreadLookup.lastDiagnostic, diagnostic.repo == repo, diagnostic.number == number
-        else { return nil }
-        return "Amp session: \(diagnostic.outcome)"
+    private func ampLookupStatus(session: ResumableSession?) -> String? {
+        guard session == nil, let ampRequest else { return nil }
+        if ampThreadLookup.isLoading(ampRequest) { return "Checking Amp for a session to continue…" }
+        return ampThreadLookup.diagnostic(ampRequest).map { "Amp session: \($0)" }
     }
 
     /// Harnesses the free-typed "Ask" row can use, in priority order. "Continue session"
     /// leads when a recorded session is available, so it is the default pick.
-    private var askChoices: [String] {
+    private func askChoices(session: ResumableSession?) -> [String] {
         let keys = store.config.enabledHarnesses.map(\.key)
-        return continueSession != nil ? [PromptEngine.continueSessionHarnessKey] + keys : keys
+        return session != nil ? [PromptEngine.continueSessionHarnessKey] + keys : keys
     }
 
     /// The one ←/→ picked for the "Ask" row; the default (first enabled, i.e. "Continue
     /// session" when present) until then.
-    private var chosenAskHarness: String? {
-        if let key = harnessChoice[Self.askChoiceKey], askChoices.contains(key) { return key }
-        return askChoices.first
+    private func chosenAskHarness(in choices: [String]) -> String? {
+        if let key = harnessChoice[Self.askChoiceKey], choices.contains(key) { return key }
+        return choices.first
     }
 
     private static let askChoiceKey = "\u{0}ask"
@@ -121,34 +123,35 @@ struct PromptPickerView: View {
     /// one). "Continue session" leads, as the default pick, only when the recorded agent is
     /// one of THIS template's own harnesses — offering it for an unrelated agent would run
     /// a prompt body the template never wrote for that harness (`harnessBodies`).
-    private func choices(_ t: PromptTemplate) -> [String] {
+    private func choices(_ t: PromptTemplate, session: ResumableSession?) -> [String] {
         let runnable = PromptEngine.runnableHarnesses(t, config: store.config)
         let base = runnable.isEmpty ? [t.harness] : runnable
-        guard let session = continueSession, base.contains(session.agent) else { return base }
+        guard let session, base.contains(session.agent) else { return base }
         return [PromptEngine.continueSessionHarnessKey] + base
     }
 
-    private func chosenHarness(_ t: PromptTemplate) -> String {
-        let all = choices(t)
+    private func chosenHarness(_ t: PromptTemplate, in all: [String]) -> String {
         if let key = harnessChoice[t.fileName], all.contains(key) { return key }
         return all[0]
     }
 
     /// The item as it will run, and the session id to resume (nil runs fresh, as always).
     /// Both kinds read the harness from the live ←/→ choice, never from the row value: the
-    /// `rows` a ↵ handler captured can predate the keypress that changed it. Picking
-    /// "Continue session" swaps in the recorded agent's own harness.
-    private func resolve(_ item: Item) -> (Item, resumeSessionId: String?) {
+    /// `rows` a ↵ handler captured can predate the keypress that changed it. Session
+    /// availability comes from the displayed rows so a refresh cannot turn a visible
+    /// "Continue" into a fresh launch before the picker redraws.
+    private func resolve(_ item: Item, session: ResumableSession?) -> (Item, resumeSessionId: String?) {
         switch item {
         case .template(let t, let reason):
-            let chosen = chosenHarness(t)
-            if chosen == PromptEngine.continueSessionHarnessKey, let session = continueSession {
+            let chosen = chosenHarness(t, in: choices(t, session: session))
+            if chosen == PromptEngine.continueSessionHarnessKey, let session {
                 return (.template(t.resolved(for: session.agent), reason: reason), session.sessionId)
             }
             return (.template(t.resolved(for: chosen), reason: reason), nil)
         case .custom(let key, _, let text):
-            let live = PromptEngine.askHarnessKey(picked: chosenAskHarness, row: key, enabled: askChoices)
-            if live == PromptEngine.continueSessionHarnessKey, let session = continueSession,
+            let choices = askChoices(session: session)
+            let live = PromptEngine.askHarnessKey(picked: chosenAskHarness(in: choices), row: key, enabled: choices)
+            if live == PromptEngine.continueSessionHarnessKey, let session,
                let harness = store.config.harnesses[session.agent] {
                 return (.custom(harnessKey: session.agent, label: harness.label, text: text), session.sessionId)
             }
@@ -158,7 +161,9 @@ struct PromptPickerView: View {
     }
 
     var body: some View {
-        let rows = items
+        let scopedTarget = target
+        let session = continueSession
+        let rows = items(session: session)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "terminal").foregroundStyle(.secondary)
@@ -166,7 +171,10 @@ struct PromptPickerView: View {
                           text: $query)
                     .textFieldStyle(.plain)
                     .focused($fieldFocused)
-                    .onSubmit { run(rows) }
+                    .onSubmit {
+                        guard rows.indices.contains(selected) else { return }
+                        run(rows[selected], on: scopedTarget, session: session)
+                    }
                     .onExitCommand(perform: onClose)
                 if initialTarget.isStacked && !initialTarget.isGroup {
                     Button(action: toggleScope) {
@@ -193,12 +201,11 @@ struct PromptPickerView: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
-                                row(item, isSelected: index == selected)
+                                row(item, isSelected: index == selected, session: session)
                                     .id(item.id)
                                     .contentShape(Rectangle())
                                     .onTapGesture {
-                                        let (resolved, session) = resolve(item)
-                                        onRun(resolved, target, session)
+                                        run(item, on: scopedTarget, session: session)
                                     }
                             }
                         }
@@ -211,7 +218,7 @@ struct PromptPickerView: View {
                 }
             }
 
-            if let status = ampLookupStatus {
+            if let status = ampLookupStatus(session: session) {
                 Divider()
                 Label(status, systemImage: "ellipsis.circle")
                     .font(.caption).foregroundStyle(.secondary).padding(8)
@@ -220,7 +227,7 @@ struct PromptPickerView: View {
             }
 
             Divider()
-            keyHints(rows)
+            keyHints(rows, session: session)
 
             if let error = store.configError {
                 Divider()
@@ -237,26 +244,26 @@ struct PromptPickerView: View {
             installKeyMonitor()
             // The field is created in this same pass; focus it on the next tick.
             DispatchQueue.main.async { fieldFocused = true }
-            // Kick off the Amp thread lookup for this PR; never while the feature itself
-            // is off, so a user who hasn't turned on session reuse never shells out to the
-            // Amp CLI just by opening the picker.
-            if FeatureFlagRegistry.sessionReuseEnabled && settings.offerSessionContinuation,
-               let (repo, number) = target.resumableRepoNumber {
-                ampThreadLookup.refresh(repo: repo, number: number)
-            }
+            ampThreadLookup.refresh(ampRequest)
         }
-        .onDisappear { removeKeyMonitor() }
+        .onDisappear {
+            removeKeyMonitor()
+            ampThreadLookup.refresh(nil)
+        }
+        .onChange(of: ampRequest) { ampThreadLookup.refresh($0) }
         .onChange(of: query) { _ in selected = 0 }
     }
 
     // MARK: Rows
 
     @ViewBuilder
-    private func row(_ item: Item, isSelected: Bool) -> some View {
+    private func row(_ item: Item, isSelected: Bool, session: ResumableSession?) -> some View {
         HStack(spacing: 8) {
             switch item {
             case .template(let t, let reason):
                 let problem = PromptEngine.validate(t, config: store.config).first
+                let choices = choices(t, session: session)
+                let chosen = chosenHarness(t, in: choices)
                 Image(systemName: problem != nil ? "exclamationmark.triangle" : (reason != nil ? "star.fill" : "text.quote"))
                     .foregroundStyle(problem != nil ? Color.orange : (reason != nil ? Color.accentColor : Color.secondary))
                     .frame(width: 18)
@@ -264,9 +271,9 @@ struct PromptPickerView: View {
                     HStack(spacing: 8) {
                         Text(t.name).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: 4)
-                        if problem == nil { chips(choices(t), chosen: chosenHarness(t)) }
+                        if problem == nil { chips(choices, chosen: chosen) }
                     }
-                    Text(problem?.localizedDescription ?? subtitle(t, reason: reason))
+                    Text(problem?.localizedDescription ?? subtitle(t, reason: reason, chosen: chosen))
                         .font(.caption)
                         .foregroundStyle(problem == nil ? Color.secondary : Color.orange)
                         .lineLimit(1).truncationMode(.tail)
@@ -277,7 +284,7 @@ struct PromptPickerView: View {
                     HStack(spacing: 8) {
                         Text("Ask").lineLimit(1)
                         Spacer(minLength: 4)
-                        chips(askChoices, chosen: key)
+                        chips(askChoices(session: session), chosen: key)
                     }
                     Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                 }
@@ -290,12 +297,11 @@ struct PromptPickerView: View {
 
     /// "Suggested: authored + ready · checks out the PR branch" — what is left once the chips
     /// have their own place on the title line.
-    private func subtitle(_ t: PromptTemplate, reason: String?) -> String {
+    private func subtitle(_ t: PromptTemplate, reason: String?, chosen: String) -> String {
         var parts: [String] = []
         if let reason { parts.append("Suggested: \(reason)") }
         if t.checkout { parts.append("checks out the PR branch") }
         guard parts.isEmpty else { return parts.joined(separator: " · ") }
-        let chosen = chosenHarness(t)
         return chosen == PromptEngine.continueSessionHarnessKey
             ? "Continues the recorded session" : "Runs on \(harnessLabel(chosen))"
     }
@@ -306,9 +312,9 @@ struct PromptPickerView: View {
 
     /// Footer: the keys that work right now. ←/→ only appear while the highlighted row
     /// is a template that offers more than one harness.
-    private func keyHints(_ rows: [Item]) -> some View {
+    private func keyHints(_ rows: [Item], session: ResumableSession?) -> some View {
         var hints = ["↑↓ move"]
-        if rows.indices.contains(selected), cycleOptions(rows[selected]) != nil {
+        if rows.indices.contains(selected), cycleOptions(rows[selected], session: session) != nil {
             hints.append("←→ harness")
         }
         hints += ["↵ run"]
@@ -339,29 +345,32 @@ struct PromptPickerView: View {
 
     // MARK: Actions + keys
 
-    private func run(_ rows: [Item]) {
-        guard rows.indices.contains(selected) else { return }
-        let (resolved, session) = resolve(rows[selected])
-        onRun(resolved, target, session)
+    private func run(_ item: Item, on scopedTarget: PromptTarget, session: ResumableSession?) {
+        // Tab can change the scope before SwiftUI has rendered the corresponding choices.
+        guard scopedTarget.wholeStack == target.wholeStack else { return }
+        let (resolved, sessionId) = resolve(item, session: session)
+        onRun(resolved, scopedTarget, sessionId)
     }
 
     /// What ←/→ cycle for `item`: its harness choices, the chosen one, and where the choice is
     /// stored. nil when there is only one harness (the key then passes through to the field).
-    private func cycleOptions(_ item: Item) -> (keys: [String], chosen: String, slot: String)? {
+    private func cycleOptions(_ item: Item, session: ResumableSession?) -> (keys: [String], chosen: String, slot: String)? {
         switch item {
         case .template(let t, _):
-            let all = choices(t)
-            return all.count > 1 ? (all, chosenHarness(t), t.fileName) : nil
+            let all = choices(t, session: session)
+            return all.count > 1 ? (all, chosenHarness(t, in: all), t.fileName) : nil
         case .custom:
-            guard askChoices.count > 1, let chosen = chosenAskHarness else { return nil }
-            return (askChoices, chosen, Self.askChoiceKey)
+            let choices = askChoices(session: session)
+            guard choices.count > 1, let chosen = chosenAskHarness(in: choices) else { return nil }
+            return (choices, chosen, Self.askChoiceKey)
         }
     }
 
     /// ←/→ on a row that offers several harnesses: cycle which one ↵ runs.
     private func cycleHarness(_ delta: Int) -> Bool {
-        let rows = items
-        guard rows.indices.contains(selected), let o = cycleOptions(rows[selected]),
+        let session = continueSession
+        let rows = items(session: session)
+        guard rows.indices.contains(selected), let o = cycleOptions(rows[selected], session: session),
               let index = o.keys.firstIndex(of: o.chosen) else { return false }
         harnessChoice[o.slot] = o.keys[(index + delta + o.keys.count) % o.keys.count]
         return true
@@ -411,7 +420,7 @@ struct PromptPickerView: View {
     }
 
     private func move(_ delta: Int) {
-        let count = items.count
+        let count = items(session: continueSession).count
         guard count > 0 else { return }
         selected = min(max(selected + delta, 0), count - 1)
     }

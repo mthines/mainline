@@ -2113,14 +2113,16 @@ struct TriageDeckView: View {
     /// only (never from `body`), so it costs one `focusedPR` lookup per keypress.
     private func publishKeyFocus() {
         var state = KeyFocusState()
+        let pr = focusedPR
         if selectedIssueIndex != nil {
             state.kind = .issue
-        } else if let pr = focusedPR {
+        } else if let pr {
             state.kind = .pr
             state.prReadyToMerge = pr.readyToMerge
             state.prHasPreview = !(pr.vercelPreviewUrl ?? "").isEmpty
         }
         if manager.keyFocus.deck != state { manager.keyFocus.deck = state }
+        manager.prioritizeAmpThread(for: pr)
     }
 
     private var focusedPR: PRSnapshot? {

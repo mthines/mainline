@@ -65,14 +65,13 @@ fresh one.
 - **Behind a feature flag:** turn on `session-reuse` in Settings → Developer, then turn on
   **Offer "Continue session" when one was recorded** in Settings → Prompts (on by
   default once the flag is on). Off, Mainline behaves exactly as it always has.
-- **Finding the session, for Amp:** Mainline asks Amp directly, with `amp threads search
-  "pr:<number> repo:github.com/<owner>/<repo>"`, which thread opened or is working this PR, and picks
-  the most recently updated one when several come back. This works no matter where the
-  thread ran — including a cloud orb — because Amp links a thread to the PRs it opens
-  wherever it runs, not just on this Mac. The lookup runs off the main thread with a short
-  timeout and a brief cache, so opening the picker never waits on it; a PR with no linked
-  thread, or a machine with no `amp` CLI, just finds nothing, and "Continue session" falls
-  back to the local capture-hook entry below, if there is one.
+- **Finding the session, for Amp:** Mainline searches for threads you own with
+  `amp threads search "author:me pr:<number> repo:github.com/<owner>/<repo>"` and picks the
+  most recently updated match. Amp links threads to PRs even when they run in a cloud orb.
+  The overview warms the cache for open PRs in **Your PRs**. Review PRs are checked when you
+  open the prompt picker. Matches are fresh for five minutes and misses for one minute.
+  A lookup can refresh an older match in the background while you see the existing **Continue**
+  chip. If Amp is unavailable, the picker can still use the local capture-hook entry.
 - **Finding the session, for Claude Code:** a Claude Code session only ever exists on the
   machine it ran on, and Amp has no way to look one up, so Claude Code still relies
   entirely on the local capture hook: a small hook you install once into Claude Code

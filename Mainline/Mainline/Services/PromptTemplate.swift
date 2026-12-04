@@ -104,6 +104,7 @@ struct HarnessConfig: Codable, Equatable {
 
     var isEnabled: Bool { enabled != false }
     var isWeb: Bool { url != nil }
+    var canResumeSession: Bool { isEnabled && validResumeCommand != nil }
     /// The string the `{{prompt}}` placeholder lives in.
     var target: String { url ?? command ?? "" }
     /// `resumeCommand`, when it is set, non-blank, and carries both `{{prompt}}` and
@@ -919,8 +920,7 @@ enum PromptEngine {
                                 config: PromptConfig, ampThreadId: String? = nil) -> (agent: String, sessionId: String)? {
         guard enabled, target.resumableRepoNumber != nil else { return nil }
         func resumable(_ agent: String) -> Bool {
-            guard let harness = config.harnesses[agent] else { return false }
-            return harness.isEnabled && harness.validResumeCommand != nil
+            config.harnesses[agent]?.canResumeSession == true
         }
         if let ampThreadId, resumable("amp") { return ("amp", ampThreadId) }
         guard let (repo, number) = target.resumableRepoNumber,

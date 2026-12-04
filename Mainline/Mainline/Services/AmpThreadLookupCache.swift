@@ -1,134 +1,148 @@
 import Foundation
 import Combine
 
-/// Impure shell: runs `amp threads search` off the main thread and caches each PR's result
-/// briefly, so the picker's repeated renders — and reopening it on the same PR within a few
-/// seconds — never relaunch the CLI. A lookup still in flight, or one that already came back
-/// empty, reads as "no thread yet": `PromptPickerView` never blocks on it, and
-/// `PromptEngine.continueSession` falls back to `SessionRegistry` until a result lands (or
-/// forever, if `amp` isn't installed or the PR has no linked thread). See
-/// `AmpThreadLookup.swift` for the pure query/parse/pick this wraps.
+/// Runs the Amp CLI away from the main actor and shares cache entries between the overview
+/// and prompt picker. The local session registry remains available while Amp is unavailable.
 @MainActor
 final class AmpThreadLookupCache: ObservableObject {
-    private struct Entry { let match: AmpThreadLookup.Match?; let fetchedAt: Date }
+    private struct ForegroundState: Equatable {
+        let request: AmpThreadLookup.Request
+        let match: AmpThreadLookup.Match?
+        let isLoading: Bool
+        let diagnostic: String?
+    }
 
-    /// Bumped on every completed lookup so a view reading `match(repo:number:)` through
-    /// `@ObservedObject` re-renders once a result lands, without exposing the cache dict.
-    @Published private var revision = 0
-
-    private var cache: [String: Entry] = [:]
-    private var inFlight: Set<String> = []
-
-    /// The most recent lookup's outcome, for one PR, as plain text — e.g. "found a thread",
-    /// "no thread found", "amp not found on this Mac", "exited 1: not logged in". Shown in
-    /// Settings → Prompts → Session reuse so a user whose lookup never resolves can see
-    /// WHY without needing a terminal. Not cached, not part of the TTL'd result: every
-    /// completed lookup (hit, miss, or unavailable) overwrites it.
+    @Published private var foregroundState: ForegroundState?
     @Published private(set) var lastDiagnostic: (repo: String, number: Int, outcome: String, at: Date)?
 
-    /// How long a cached result (hit or miss) is trusted before `refresh` runs the CLI
-    /// again. Short enough that a thread opened moments ago shows up before you'd notice,
-    /// long enough that reopening the picker on the same PR costs no second shell-out.
-    static let ttl: TimeInterval = 60
-    /// `amp threads search` is a network call; generous so a slow connection still
-    /// resolves, short enough a hung CLI can't leave "Continue session" looking stuck.
-    static let timeout: TimeInterval = 5
-
+    private var schedule = AmpThreadLookup.Schedule()
+    private var foreground: AmpThreadLookup.Request?
+    private var wakeTask: Task<Void, Never>?
     static let shared = AmpThreadLookupCache()
 
-    /// The cached Amp thread for this PR, or nil when there is no fresh entry yet, or the
-    /// last lookup found none. Never triggers a lookup itself — call `refresh` for that.
-    func match(repo: String, number: Int) -> AmpThreadLookup.Match? {
-        _ = revision   // read to subscribe this call site to cache updates
-        return cache[Self.key(repo: repo, number: number)]?.match
+    func match(_ request: AmpThreadLookup.Request) -> AmpThreadLookup.Match? {
+        schedule.match(request)
     }
 
-    /// Whether a lookup for this PR is in flight right now — the only way a view can tell
-    /// "still checking" apart from "checked, found nothing", since both read as `match ==
-    /// nil`. Lets the picker show a transient status instead of silently updating later.
-    func isLoading(repo: String, number: Int) -> Bool {
-        _ = revision   // read to subscribe this call site to cache updates
-        return inFlight.contains(Self.key(repo: repo, number: number))
+    func isLoading(_ request: AmpThreadLookup.Request) -> Bool {
+        schedule.isLoading(request, now: Date())
     }
 
-    /// Starts a background lookup when there is no fresh cache entry and none already in
-    /// flight for this PR; safe to call on every render (the picker's `onAppear`).
-    func refresh(repo: String, number: Int) {
-        let key = Self.key(repo: repo, number: number)
-        if let entry = cache[key], Date().timeIntervalSince(entry.fetchedAt) < Self.ttl { return }
-        guard !inFlight.contains(key) else { return }
-        inFlight.insert(key)
-        revision += 1   // so isLoading(...) observers show the status at once, not on completion
-        Task.detached(priority: .utility) { [weak self] in
-            let outcome = await Self.run(repo: repo, number: number)
-            await self?.apply(key: key, repo: repo, number: number, outcome: outcome)
+    func diagnostic(_ request: AmpThreadLookup.Request) -> String? {
+        schedule.diagnostic(request, now: Date())
+    }
+
+    func prefetch(_ requests: [AmpThreadLookup.Request]) {
+        schedule.prefetch(requests, now: Date())
+        pump()
+    }
+
+    func prioritize(_ request: AmpThreadLookup.Request) {
+        schedule.prioritize(request)
+    }
+
+    /// The current picker target. Passing nil discards any waiting interactive work.
+    func refresh(_ request: AmpThreadLookup.Request?) {
+        foreground = request
+        schedule.request(request, now: Date())
+        pump()
+    }
+
+    private func pump() {
+        wakeTask?.cancel()
+        wakeTask = nil
+        let now = Date()
+        schedule.expireEntries(now: now)
+        while let request = schedule.startNext(now: now) {
+            Task.detached(priority: .utility) { [weak self] in
+                let outcome = await Self.run(request)
+                await self?.finish(request, outcome: outcome)
+            }
+        }
+        let state = foreground.map {
+            ForegroundState(request: $0, match: schedule.match($0),
+                            isLoading: schedule.isLoading($0, now: now),
+                            diagnostic: schedule.diagnostic($0, now: now))
+        }
+        if state != foregroundState { foregroundState = state }
+        if let wake = [schedule.nextWake(now: now), schedule.nextHitExpiry].compactMap({ $0 }).min() {
+            let delay = min(wake.timeIntervalSince(now), 3_600)
+            wakeTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self?.pump()
+            }
         }
     }
 
-    /// Only `.found`/`.none` are written to the cache — a confirmed answer, good for the
-    /// TTL. `.unavailable` (amp not found yet, a timed-out process, a non-zero exit) is
-    /// deliberately NOT cached: it clears `inFlight` so the key is eligible again, but
-    /// leaves no entry, so the very next `refresh()` call (the picker's next render, or
-    /// reopening it) retries instead of reading a stale miss for up to `ttl` seconds. This
-    /// is what turned the reported bug — a cold-start `zsh -il` spawn plus the network
-    /// round-trip exceeding `timeout` — into "Continue session never appears for a minute"
-    /// instead of "appears a moment late".
-    private func apply(key: String, repo: String, number: Int, outcome: AmpThreadLookup.LookupOutcome) {
-        inFlight.remove(key)
+    private func finish(_ request: AmpThreadLookup.Request, outcome: AmpThreadLookup.LookupOutcome) {
+        let now = Date()
+        schedule.finish(request, outcome: outcome, now: now)
+        let message: String
         switch outcome {
-        case .found(let match):
-            cache[key] = Entry(match: match, fetchedAt: Date())
-            lastDiagnostic = (repo, number, "found \u{201C}\(match.title)\u{201D}", Date())
-            revision += 1
-        case .none:
-            cache[key] = Entry(match: nil, fetchedAt: Date())
-            lastDiagnostic = (repo, number, "no thread linked to this PR", Date())
-            revision += 1
-        case .unavailable(let reason):
-            lastDiagnostic = (repo, number, reason, Date())
-            revision += 1   // no cache write, but isLoading(...) observers still need to know it's done
+        case .found(let match): message = "found “\(match.title)”"
+        case .none: message = "no linked thread you own"
+        case .unavailable(let reason): message = reason
+        case .rateLimited:
+            message = "Amp rate limited · paused lookups"
+            if foreground == request { schedule.request(request, now: now) }
         }
+        if foreground == nil || foreground == request {
+            lastDiagnostic = (request.repo, request.number, message, now)
+        }
+        pump()
     }
 
-    private static func key(repo: String, number: Int) -> String { SessionRegistry.key(repo: repo, number: number) }
-
-    /// Runs the CLI and reports what it found. Blocks the detached task it runs on, never
-    /// the main actor.
-    nonisolated private static func run(repo: String, number: Int) async -> AmpThreadLookup.LookupOutcome {
+    nonisolated private static func run(_ request: AmpThreadLookup.Request) async -> AmpThreadLookup.LookupOutcome {
         let (ampPath, pathReason) = await AmpPathCache.shared.resolve()
         guard let ampPath else { return .unavailable(reason: pathReason ?? "amp not found on this Mac") }
+        return search(request, ampPath: ampPath)
+    }
+
+    nonisolated private static func search(_ request: AmpThreadLookup.Request,
+                                           ampPath: String) -> AmpThreadLookup.LookupOutcome {
+        let timeout = 5
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent("mainline-amp-\(UUID().uuidString)", isDirectory: true)
+        guard (try? fm.createDirectory(at: directory, withIntermediateDirectories: false)) != nil else {
+            return .unavailable(reason: "couldn't create Amp lookup output directory")
+        }
+        defer { try? fm.removeItem(at: directory) }
+        let stdout = directory.appendingPathComponent("stdout")
+        let stderr = directory.appendingPathComponent("stderr")
+        guard fm.createFile(atPath: stdout.path, contents: nil),
+              fm.createFile(atPath: stderr.path, contents: nil),
+              let output = try? FileHandle(forWritingTo: stdout),
+              let errors = try? FileHandle(forWritingTo: stderr) else {
+            return .unavailable(reason: "couldn't open Amp lookup output")
+        }
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: ampPath)
-        // `-n 5`: `pick` only ever needs the most-recently-updated match, but caps the
-        // result count regardless of how many threads end up linked to one PR, so the
-        // read-after-exit below stays far under a pipe's buffer whatever the history.
-        process.arguments = ["threads", "search", AmpThreadLookup.query(repo: repo, number: number),
+        process.arguments = ["threads", "search", AmpThreadLookup.query(repo: request.repo, number: request.number),
                              "--json", "-n", "5"]
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-
+        // A verbose CLI error can fill a pipe and block the child before it exits.
+        process.standardOutput = output
+        process.standardError = errors
         let done = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in done.signal() }
         guard (try? process.run()) != nil else { return .unavailable(reason: "couldn't start amp at \(ampPath)") }
 
-        // The capped query output is a handful of short JSON objects — far under a pipe's
-        // buffer, so reading it only after the process ends can't deadlock here.
-        if done.wait(timeout: .now() + timeout) == .timedOut {
-            process.terminate()
+        if done.wait(timeout: .now() + .seconds(timeout)) == .timedOut {
+            if process.isRunning { process.terminate() }
             _ = done.wait(timeout: .now() + 1)
-            return .unavailable(reason: "timed out after \(Int(timeout))s")
+            return .unavailable(reason: "timed out after \(timeout)s")
         }
-        guard process.terminationStatus == 0 else {
-            let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let detail = (errText?.isEmpty == false) ? errText!.split(separator: "\n").first.map(String.init) : nil
-            return .unavailable(reason: "amp exited \(process.terminationStatus)" + (detail.map { ": \($0)" } ?? ""))
+        if process.terminationStatus != 0 {
+            let diagnostic = (try? String(contentsOf: stderr, encoding: .utf8)) ?? ""
+            if let limit = AmpThreadLookup.rateLimit(in: diagnostic, now: Date()) { return limit }
+            let detail = diagnostic.split(whereSeparator: \.isNewline).first.map { ": " + $0.prefix(200) } ?? ""
+            return .unavailable(reason: "amp exited \(process.terminationStatus)\(detail)")
         }
-        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-        guard let match = AmpThreadLookup.pick(AmpThreadLookup.parse(data)) else { return .none }
-        return .found(match)
+        guard let data = try? Data(contentsOf: stdout), let matches = AmpThreadLookup.parse(data) else {
+            return .unavailable(reason: "Amp returned unreadable thread results")
+        }
+        return AmpThreadLookup.pick(matches).map(AmpThreadLookup.LookupOutcome.found) ?? .none
     }
 }
 
