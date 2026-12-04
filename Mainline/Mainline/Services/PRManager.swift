@@ -152,6 +152,7 @@ final class PRManager: ObservableObject {
 
     /// `~/.config/mainline` prompt templates + harness config (Settings → Prompts).
     let promptStore = PromptTemplateStore()
+    private var focusedAmpPR: AmpThreadLookup.Request?
 
     // MARK: - PR hooks (templates with `on:`)
 
@@ -1289,6 +1290,18 @@ final class PRManager: ObservableObject {
             .assign(to: &$statusMessage)
         poller.$lastSyncAt
             .assign(to: &$lastSyncAt)
+        Publishers.Merge(
+            poller.$lastSyncAt.map { _ in () },
+            Publishers.Merge4(
+                settings.$offerSessionContinuation.map { _ in () },
+                settings.$githubUsername.map { _ in () },
+                settings.$committedPRPlacement.map { _ in () },
+                promptStore.$config.map { _ in () }
+            )
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _ in self?.prefetchAmpThreads() }
+        .store(in: &cancellables)
         RateLimitMonitor.shared.$active
             .receive(on: DispatchQueue.main)
             .assign(to: &$rateLimit)
@@ -1425,9 +1438,33 @@ final class PRManager: ObservableObject {
     /// stale rows just because it was polling at the idle pace.
     func setPanelVisible(_ visible: Bool) {
         poller.isPanelVisible = visible
+        if !visible { focusedAmpPR = nil }
+        prefetchAmpThreads()
         guard visible, let last = poller.lastSyncAt,
               Date().timeIntervalSince(last) > Double(settings.pollIntervalSeconds) else { return }
         Task { await triggerSingleRefresh(forceDone: false) }
+    }
+
+    func prioritizeAmpThread(for pr: PRSnapshot?) {
+        focusedAmpPR = pr.map(AmpThreadLookup.Request.init)
+        if let focusedAmpPR { AmpThreadLookupCache.shared.prioritize(focusedAmpPR) }
+    }
+
+    private func prefetchAmpThreads() {
+        let amp = AmpThreadLookupCache.shared
+        guard poller.isPanelVisible, FeatureFlagRegistry.sessionReuseEnabled,
+              settings.offerSessionContinuation, promptStore.config.harnesses["amp"]?.canResumeSession == true
+        else {
+            amp.prefetch([])
+            return
+        }
+        var requests = AmpThreadLookup.prefetchRequests(for: prs, myLogin: settings.githubUsername,
+                                                        committedPlacement: settings.committedPRPlacement)
+        if let focusedAmpPR, let index = requests.firstIndex(of: focusedAmpPR) {
+            requests.remove(at: index)
+            requests.insert(focusedAmpPR, at: 0)
+        }
+        amp.prefetch(requests)
     }
 
     /// Settings → Inbox "Refresh team members": re-fetch every Review Focus team's
