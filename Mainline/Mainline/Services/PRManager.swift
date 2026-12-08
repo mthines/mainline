@@ -1301,7 +1301,7 @@ final class PRManager: ObservableObject {
             )
         )
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in self?.prefetchAmpThreads() }
+        .sink { [weak self] _ in self?.prefetchAmpThreads(); self?.prefetchAgent0Threads() }
         .store(in: &cancellables)
         RateLimitMonitor.shared.$active
             .receive(on: DispatchQueue.main)
