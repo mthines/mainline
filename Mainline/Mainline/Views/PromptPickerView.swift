@@ -20,6 +20,8 @@ struct PromptPickerView: View {
     /// Asked, async and cached, for the Amp thread linked to this PR — the primary source
     /// for "Continue session" on Amp; see `continueSession` below.
     @ObservedObject private var ampThreadLookup = AmpThreadLookupCache.shared
+    /// The Agent0 thread named in the PR description, read ahead by `PRManager` and refreshed on open.
+    @ObservedObject private var agent0Threads = Agent0ThreadCache.shared
     /// The item to run, the target as scoped when ↵ was pressed, and the recorded session
     /// id when "Continue session" was chosen (nil runs fresh, as before).
     let onRun: (Item, PromptTarget, String?) -> Void
@@ -86,7 +88,16 @@ struct PromptPickerView: View {
         return PromptEngine.continueSession(
             for: target,
             enabled: FeatureFlagRegistry.sessionReuseEnabled && settings.offerSessionContinuation,
-            registry: SessionRegistry.load(), config: store.config, ampThreadId: ampThreadId)
+            registry: SessionRegistry.load(), config: store.config, ampThreadId: ampThreadId,
+            agent0ThreadId: agent0Pr.flatMap { agent0Threads.threadId(for: $0) })
+    }
+
+    /// The one PR whose description may name an Agent0 thread, when that can be offered at all.
+    private var agent0Pr: PRSnapshot? {
+        guard FeatureFlagRegistry.sessionReuseEnabled, settings.offerSessionContinuation,
+              store.config.harnesses["agent0"]?.canResumeSession == true,
+              target.resumableRepoNumber != nil, let pr = target.prs.first else { return nil }
+        return pr
     }
 
     /// A one-line status for the Amp thread lookup, or nil when there's nothing to say: the
@@ -245,6 +256,7 @@ struct PromptPickerView: View {
             // The field is created in this same pass; focus it on the next tick.
             DispatchQueue.main.async { fieldFocused = true }
             ampThreadLookup.refresh(ampRequest)
+            if let pr = agent0Pr { agent0Threads.load([pr]) }
         }
         .onDisappear {
             removeKeyMonitor()

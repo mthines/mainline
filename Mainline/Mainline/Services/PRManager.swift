@@ -1244,6 +1244,7 @@ final class PRManager: ObservableObject {
         self.store         = PRStateStore()
         self.notifications = NotificationService()
         self.client        = GitHubClient(settings: settings)
+        Agent0ThreadCache.shared.configure(client: self.client)
         self.snoozeStore   = SnoozeStore(settings: settings)
         self.scopeStore    = ScopeStore()
         self.issueStore    = IssueStore(settings: settings, notifications: notifications)
@@ -1300,7 +1301,7 @@ final class PRManager: ObservableObject {
             )
         )
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in self?.prefetchAmpThreads() }
+        .sink { [weak self] _ in self?.prefetchAmpThreads(); self?.prefetchAgent0Threads() }
         .store(in: &cancellables)
         RateLimitMonitor.shared.$active
             .receive(on: DispatchQueue.main)
@@ -1440,6 +1441,7 @@ final class PRManager: ObservableObject {
         poller.isPanelVisible = visible
         if !visible { focusedAmpPR = nil }
         prefetchAmpThreads()
+        prefetchAgent0Threads()
         guard visible, let last = poller.lastSyncAt,
               Date().timeIntervalSince(last) > Double(settings.pollIntervalSeconds) else { return }
         Task { await triggerSingleRefresh(forceDone: false) }
@@ -1448,6 +1450,17 @@ final class PRManager: ObservableObject {
     func prioritizeAmpThread(for pr: PRSnapshot?) {
         focusedAmpPR = pr.map(AmpThreadLookup.Request.init)
         if let focusedAmpPR { AmpThreadLookupCache.shared.prioritize(focusedAmpPR) }
+    }
+
+    /// Warms the Agent0 thread link of Your PRs while the panel is open — the Agent0 counterpart of
+    /// `prefetchAmpThreads`, but one batched description read, skipping PRs already current.
+    private func prefetchAgent0Threads() {
+        let cache = Agent0ThreadCache.shared
+        guard poller.isPanelVisible, FeatureFlagRegistry.sessionReuseEnabled, settings.offerSessionContinuation,
+              promptStore.config.harnesses["agent0"]?.canResumeSession == true else { return }
+        cache.load(Agent0ThreadLookup.prefetchTargets(
+            for: prs, myLogin: settings.githubUsername, committedPlacement: settings.committedPRPlacement,
+            cached: cache.cachedVersions))
     }
 
     private func prefetchAmpThreads() {
