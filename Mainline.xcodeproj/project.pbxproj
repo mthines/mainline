@@ -55,6 +55,8 @@
 		PC0000000000000000000B04 /* CommentsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000000B04 /* CommentsSettingsView.swift */; };
 		PC000000000000000000SR01 /* SessionRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000SR01 /* SessionRegistry.swift */; };
 		PC000000000000000000AT01 /* AmpThreadLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000AT01 /* AmpThreadLookup.swift */; };
+		PC000000000000000000A001 /* Agent0ThreadLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000A001 /* Agent0ThreadLookup.swift */; };
+		PC000000000000000000A002 /* Agent0ThreadCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000A002 /* Agent0ThreadCache.swift */; };
 		PC000000000000000000AT02 /* AmpThreadLookupCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000AT02 /* AmpThreadLookupCache.swift */; };
 		PC00000000000000000B901 /* PRHookEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000B901 /* PRHookEngine.swift */; };
 		PC00000000000000000B902 /* PRHookRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000B902 /* PRHookRunner.swift */; };
@@ -129,6 +131,8 @@
 		PF0000000000000000000B04 /* CommentsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentsSettingsView.swift; sourceTree = "<group>"; };
 		PF000000000000000000SR01 /* SessionRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRegistry.swift; sourceTree = "<group>"; };
 		PF000000000000000000AT01 /* AmpThreadLookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmpThreadLookup.swift; sourceTree = "<group>"; };
+		PF000000000000000000A001 /* Agent0ThreadLookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agent0ThreadLookup.swift; sourceTree = "<group>"; };
+		PF000000000000000000A002 /* Agent0ThreadCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agent0ThreadCache.swift; sourceTree = "<group>"; };
 		PF000000000000000000AT02 /* AmpThreadLookupCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmpThreadLookupCache.swift; sourceTree = "<group>"; };
 		PF00000000000000000B901 /* PRHookEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PRHookEngine.swift; sourceTree = "<group>"; };
 		PF00000000000000000B902 /* PRHookRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PRHookRunner.swift; sourceTree = "<group>"; };
@@ -244,6 +248,8 @@
 				PF0000000000000000000B02 /* CommentTemplateStore.swift */,
 				PF000000000000000000SR01 /* SessionRegistry.swift */,
 				PF000000000000000000AT01 /* AmpThreadLookup.swift */,
+				PF000000000000000000A001 /* Agent0ThreadLookup.swift */,
+				PF000000000000000000A002 /* Agent0ThreadCache.swift */,
 				PF000000000000000000AT02 /* AmpThreadLookupCache.swift */,
 				PF00000000000000000B901 /* PRHookEngine.swift */,
 				PF00000000000000000B902 /* PRHookRunner.swift */,
@@ -423,6 +429,8 @@
 				PC0000000000000000000B04 /* CommentsSettingsView.swift in Sources */,
 				PC000000000000000000SR01 /* SessionRegistry.swift in Sources */,
 				PC000000000000000000AT01 /* AmpThreadLookup.swift in Sources */,
+				PC000000000000000000A001 /* Agent0ThreadLookup.swift in Sources */,
+				PC000000000000000000A002 /* Agent0ThreadCache.swift in Sources */,
 				PC000000000000000000AT02 /* AmpThreadLookupCache.swift in Sources */,
 				PC00000000000000000B901 /* PRHookEngine.swift in Sources */,
 				PC00000000000000000B902 /* PRHookRunner.swift in Sources */,

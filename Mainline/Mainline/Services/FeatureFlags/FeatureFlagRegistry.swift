@@ -12,7 +12,7 @@ import Foundation
 ///     description: "Compact deck rows",
 ///     type: .boolean,
 ///     variants: ["off": .bool(false), "on": .bool(true)],
-///     defaultVariant: "off",
+///     defaultVariant: "on",
 ///     experiment: FlagExperiment(enabled: true, arms: [
 ///         FlagExperimentArm(key: "off", weight: 90),
 ///         FlagExperimentArm(key: "on", weight: 10),
@@ -25,7 +25,7 @@ enum FeatureFlagRegistry {
     static let flags: [FlagDefinition] = [
         FlagDefinition(
             key: sessionReuseKey,
-            description: "Continue a PR's recorded Claude Code / Amp session from the Run Prompt picker, when a capture hook recorded one, instead of always starting fresh",
+            description: "Continue a PR's recorded Claude Code / Amp / Agent0 session from the Run Prompt picker, when a capture hook recorded one, instead of always starting fresh",
             type: .boolean,
             variants: ["off": .bool(false), "on": .bool(true)],
             defaultVariant: "off",

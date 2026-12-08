@@ -62,9 +62,9 @@ When a PR is opened from a Claude Code session or an Amp thread, Mainline can co
 that same session the next time you run a prompt on it, instead of always starting a
 fresh one.
 
-- **Behind a feature flag:** turn on `session-reuse` in Settings → Developer, then turn on
-  **Offer "Continue session" when one was recorded** in Settings → Prompts (on by
-  default once the flag is on). Off, Mainline behaves exactly as it always has.
+- **On by default:** the `session-reuse` flag defaults to on for everyone (a developer override
+  in Settings → Developer can still turn it off), and **Offer "Continue session" when one was
+  recorded** in Settings → Prompts is on too. Off, Mainline behaves exactly as it always has.
 - **Finding the session, for Amp:** Mainline searches for threads you own with
   `amp threads search "author:me pr:<number> repo:github.com/<owner>/<repo>"` and picks the
   most recently updated match. Amp links threads to PRs even when they run in a cloud orb.
@@ -72,6 +72,13 @@ fresh one.
   open the prompt picker. Matches are fresh for five minutes and misses for one minute.
   A lookup can refresh an older match in the background while you see the existing **Continue**
   chip. If Amp is unavailable, the picker can still use the local capture-hook entry.
+- **Finding the session, for Agent0:** a PR Agent0 opened ends with `🤖 Opened by
+  [Agent0](https://app.dash0.com/goto/agent0?thread_id=<uuid>&…)`. Mainline reads that link from the
+  PR description (`Agent0ThreadLookup`, last link wins, production host and a UUID only) and
+  **Continue** reopens the thread through the `agent0` harness's `resumeCommand`. While the panel
+  is open, one batched request reads the descriptions of open PRs in **Your PRs**; an entry is
+  keyed by the PR's `updatedAt`, so nothing is re-read until the PR changes. A linked Amp thread
+  wins over an Agent0 link, which wins over the local registry.
 - **Finding the session, for Claude Code:** a Claude Code session only ever exists on the
   machine it ran on, and Amp has no way to look one up, so Claude Code still relies
   entirely on the local capture hook: a small hook you install once into Claude Code

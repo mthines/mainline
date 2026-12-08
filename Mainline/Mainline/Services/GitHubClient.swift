@@ -145,6 +145,16 @@ private struct GraphQLNodeStatesResponse: Decodable {
     let errors: [GraphQLError]?
 }
 
+private struct GraphQLNodeBodiesResponse: Decodable {
+    struct Body: Decodable { let nodes: [Node?] }
+    struct Node: Decodable {
+        let id: String?
+        let body: String?
+    }
+    let data: Body?
+    let errors: [GraphQLError]?
+}
+
 private struct GraphQLSearch: Decodable {
     let nodes: [GraphQLNode]
 }
@@ -590,6 +600,31 @@ final class GitHubClient {
         }
         return states
     }
+
+    /// The description of each PR, keyed by node id, in one `nodes(ids:)` request per chunk —
+    /// what `Agent0ThreadCache` reads the Agent0 thread link from. Not part of `prNodeFields`:
+    /// a body can be tens of KB and the 100-PR search must stay light. An id GitHub can't
+    /// resolve is ABSENT (unknown, not empty).
+    func fetchPRBodies(nodeIds: [String], token: String) async throws -> [String: String] {
+        var bodies: [String: String] = [:]
+        for chunk in Self.chunked(nodeIds, size: Self.nodesPerRequest) {
+            let data = try await postGraphQL(Self.prBodiesQueryDocument, variables: ["ids": chunk], token: token)
+            let decoded = try decodeGraphQL(GraphQLNodeBodiesResponse.self, from: data)
+            for case let node? in decoded.data?.nodes ?? [] {
+                if let id = node.id { bodies[id] = node.body ?? "" }
+            }
+        }
+        return bodies
+    }
+
+    private static let prBodiesQueryDocument = """
+    query($ids: [ID!]!) {
+      rateLimit { cost }
+      nodes(ids: $ids) {
+        ... on PullRequest { id body }
+      }
+    }
+    """
 
     private static func chunked(_ ids: [String], size: Int) -> [[String]] {
         stride(from: 0, to: ids.count, by: size).map { Array(ids[$0..<min($0 + size, ids.count)]) }

@@ -199,7 +199,11 @@ struct PromptConfig: Codable, Equatable {
                                  resumeCommand: "echo {{prompt}} | amp threads continue {{session}}"),
             // Analysing telemetry and verifying previews: opens in the browser.
             "agent0": HarnessConfig(label: "Agent0", command: nil,
-                                    url: "https://app.dash0.com/goto/agent0?auto_submit=true&initial_prompt={{prompt}}"),
+                                    url: "https://app.dash0.com/goto/agent0?auto_submit=true&initial_prompt={{prompt}}",
+                                    // A PR Agent0 opened names its thread in the description
+                                    // (`Agent0ThreadLookup`); this reopens that thread. Best-effort
+                                    // default, fully editable like the Amp one.
+                                    resumeCommand: "https://app.dash0.com/goto/agent0?thread_id={{session}}&auto_submit=true&initial_prompt={{prompt}}"),
         ],
         order: ["claude", "amp", "agent0"]
     )
@@ -917,12 +921,16 @@ enum PromptEngine {
     /// path (resolve `continueSessionHarnessKey`) call this, so they can never disagree about
     /// whether a PR has a usable recorded session.
     static func continueSession(for target: PromptTarget, enabled: Bool, registry: SessionRegistry,
-                                config: PromptConfig, ampThreadId: String? = nil) -> (agent: String, sessionId: String)? {
+                                config: PromptConfig, ampThreadId: String? = nil,
+                                agent0ThreadId: String? = nil) -> (agent: String, sessionId: String)? {
         guard enabled, target.resumableRepoNumber != nil else { return nil }
         func resumable(_ agent: String) -> Bool {
             config.harnesses[agent]?.canResumeSession == true
         }
         if let ampThreadId, resumable("amp") { return ("amp", ampThreadId) }
+        // The PR description names the Agent0 thread that opened it (`Agent0ThreadLookup`). Before
+        // the registry: that only ever holds PRs opened by a Claude Code / Amp hook on this Mac.
+        if let agent0ThreadId, resumable("agent0") { return ("agent0", agent0ThreadId) }
         guard let (repo, number) = target.resumableRepoNumber,
               let entry = registry.entry(repo: repo, number: number), resumable(entry.agent)
         else { return nil }
@@ -1749,6 +1757,16 @@ enum PromptTemplateChecks {
         assert(PromptEngine.continueSession(for: soloTarget, enabled: true, registry: SessionRegistry(), config: ampDisabled, ampThreadId: "T-thread") == nil,
                "amp harness disabled and no registry entry either: nothing to continue")
         let stackedSolo = PromptTarget(anchor: members[0], members: members, wholeStack: true)
+        let viaAgent0 = PromptEngine.continueSession(for: soloTarget, enabled: true, registry: SessionRegistry(), config: cfg, agent0ThreadId: "0e78ee23")
+        assert(viaAgent0?.agent == "agent0" && viaAgent0?.sessionId == "0e78ee23", "an Agent0 thread link offers the agent0 harness")
+        assert(PromptEngine.continueSession(for: soloTarget, enabled: true, registry: registryWithClaude, config: cfg, ampThreadId: "T-thread", agent0ThreadId: "x")?.agent == "amp",
+               "a linked Amp thread wins over an Agent0 link")
+        assert(PromptEngine.continueSession(for: soloTarget, enabled: true, registry: registryWithClaude, config: cfg, agent0ThreadId: "x")?.agent == "agent0",
+               "an Agent0 link wins over the local registry")
+        assert(PromptEngine.continueSession(for: soloTarget, enabled: false, registry: SessionRegistry(), config: cfg, agent0ThreadId: "x") == nil)
+        let agent0Off = cfg.settingEnabled("agent0", false)
+        assert(PromptEngine.continueSession(for: soloTarget, enabled: true, registry: SessionRegistry(), config: agent0Off, agent0ThreadId: "x") == nil,
+               "a disabled agent0 harness is never offered")
         assert(PromptEngine.continueSession(for: stackedSolo, enabled: true, registry: registryWithClaude, config: cfg, ampThreadId: "T-thread") == nil,
                "a whole-stack target has no single PR to resume for")
 
