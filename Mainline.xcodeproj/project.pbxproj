@@ -69,10 +69,9 @@
 		PC0000000000000000FF0002 /* FeatureFlagRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000FF0002 /* FeatureFlagRegistry.swift */; };
 		PC0000000000000000FF0003 /* FeatureFlagBucketing.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000FF0003 /* FeatureFlagBucketing.swift */; };
 		PC0000000000000000FF0004 /* FeatureFlagProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000FF0004 /* FeatureFlagProvider.swift */; };
-		PC0000000000000000FF0005 /* FeatureFlagAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000FF0005 /* FeatureFlagAccess.swift */; };
 		PC0000000000000000FF0006 /* FeatureFlagClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000FF0006 /* FeatureFlagClient.swift */; };
 		PC0000000000000000FF0007 /* FeatureFlagChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000FF0007 /* FeatureFlagChecks.swift */; };
-		PC0000000000000000FF0008 /* DeveloperSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000FF0008 /* DeveloperSettingsView.swift */; };
+		PC0000000000000000FF0008 /* ExperimentsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000FF0008 /* ExperimentsSettingsView.swift */; };
 		PC00000000000000000000E1 /* IssueSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000000E1 /* IssueSnapshot.swift */; };
 		PC00000000000000000000E2 /* IssueDiffEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000000E2 /* IssueDiffEngine.swift */; };
 		PC00000000000000000000E3 /* IssueStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000000E3 /* IssueStore.swift */; };
@@ -145,10 +144,9 @@
 		PF0000000000000000FF0002 /* FeatureFlagRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlagRegistry.swift; sourceTree = "<group>"; };
 		PF0000000000000000FF0003 /* FeatureFlagBucketing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlagBucketing.swift; sourceTree = "<group>"; };
 		PF0000000000000000FF0004 /* FeatureFlagProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlagProvider.swift; sourceTree = "<group>"; };
-		PF0000000000000000FF0005 /* FeatureFlagAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlagAccess.swift; sourceTree = "<group>"; };
 		PF0000000000000000FF0006 /* FeatureFlagClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlagClient.swift; sourceTree = "<group>"; };
 		PF0000000000000000FF0007 /* FeatureFlagChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlagChecks.swift; sourceTree = "<group>"; };
-		PF0000000000000000FF0008 /* DeveloperSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeveloperSettingsView.swift; sourceTree = "<group>"; };
+		PF0000000000000000FF0008 /* ExperimentsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExperimentsSettingsView.swift; sourceTree = "<group>"; };
 		PF00000000000000000000E1 /* IssueSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssueSnapshot.swift; sourceTree = "<group>"; };
 		PF00000000000000000000E2 /* IssueDiffEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssueDiffEngine.swift; sourceTree = "<group>"; };
 		PF00000000000000000000E3 /* IssueStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssueStore.swift; sourceTree = "<group>"; };
@@ -215,7 +213,6 @@
 				PF0000000000000000FF0002 /* FeatureFlagRegistry.swift */,
 				PF0000000000000000FF0003 /* FeatureFlagBucketing.swift */,
 				PF0000000000000000FF0004 /* FeatureFlagProvider.swift */,
-				PF0000000000000000FF0005 /* FeatureFlagAccess.swift */,
 				PF0000000000000000FF0006 /* FeatureFlagClient.swift */,
 				PF0000000000000000FF0007 /* FeatureFlagChecks.swift */,
 			);
@@ -283,7 +280,7 @@
 				OT00000000000000000000A3 /* TelemetryDetailsSheet.swift */,
 				IB000000000000000000000A2 /* InboxSettingsView.swift */,
 				HP000000000000000000000A1 /* HelpSettingsView.swift */,
-				PF0000000000000000FF0008 /* DeveloperSettingsView.swift */,
+				PF0000000000000000FF0008 /* ExperimentsSettingsView.swift */,
 				PF00000000000000000000E4 /* IssuesSettingsView.swift */,
 				PF00000000000000000000E5 /* IssuesView.swift */,
 			);
@@ -402,10 +399,9 @@
 				PC0000000000000000FF0002 /* FeatureFlagRegistry.swift in Sources */,
 				PC0000000000000000FF0003 /* FeatureFlagBucketing.swift in Sources */,
 				PC0000000000000000FF0004 /* FeatureFlagProvider.swift in Sources */,
-				PC0000000000000000FF0005 /* FeatureFlagAccess.swift in Sources */,
 				PC0000000000000000FF0006 /* FeatureFlagClient.swift in Sources */,
 				PC0000000000000000FF0007 /* FeatureFlagChecks.swift in Sources */,
-				PC0000000000000000FF0008 /* DeveloperSettingsView.swift in Sources */,
+				PC0000000000000000FF0008 /* ExperimentsSettingsView.swift in Sources */,
 				PC0000000000000000000014 /* MenuBarIconView.swift in Sources */,
 				PC0000000000000000000016 /* TriageDeckView.swift in Sources */,
 				PC0000000000000000000017 /* PRPeekView.swift in Sources */,

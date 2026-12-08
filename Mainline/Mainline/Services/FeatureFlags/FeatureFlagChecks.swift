@@ -28,7 +28,6 @@ enum FeatureFlagChecks {
         checkHash()
         checkValidation()
         checkResolution()
-        checkAccess()
         let shipped = FeatureFlagRegistry.validate(FeatureFlagRegistry.flags)
         assert(shipped.isEmpty, "shipped flag registry must validate: \(shipped)")
     }
@@ -141,21 +140,6 @@ enum FeatureFlagChecks {
         for i in 0..<2000
         where FeatureFlagBucketing.assign(flagKey: "dist", experiment: exp, targetingKey: "user-\(i)") == "on" { on += 1 }
         assert(on > 800 && on < 1200, "50/50 split is roughly even (got \(on)/2000)")
-    }
-
-    // MARK: owner gating
-
-    private static func checkAccess() {
-        assert(FeatureFlagAccess.isOwner(login: "MThines", allowlist: ["mthines"]), "owner match is case-insensitive")
-        assert(!FeatureFlagAccess.isOwner(login: "someone", allowlist: ["mthines"]), "non-owner rejected")
-        assert(!FeatureFlagAccess.isOwner(login: "", allowlist: ["mthines"]), "empty login never matches")
-        assert(FeatureFlagAccess.defaultOwnerLogins == ["mthines"], "default owner allowlist")
-        assert(!FeatureFlagAccess.developerPaneVisible(login: "someone", allowlist: ["mthines"], isDebugBuild: false),
-               "release + non-owner → hidden")
-        assert(FeatureFlagAccess.developerPaneVisible(login: "mthines", allowlist: ["mthines"], isDebugBuild: false),
-               "release + owner → visible")
-        assert(FeatureFlagAccess.developerPaneVisible(login: "", allowlist: [], isDebugBuild: true),
-               "debug build → visible")
     }
 }
 #endif

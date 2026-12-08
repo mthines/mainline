@@ -63,7 +63,7 @@ that same session the next time you run a prompt on it, instead of always starti
 fresh one.
 
 - **On by default:** the `session-reuse` flag defaults to on for everyone (a developer override
-  in Settings → Developer can still turn it off), and **Offer "Continue session" when one was
+  in Settings → Experiments can still turn it off), and **Offer "Continue session" when one was
   recorded** in Settings → Prompts is on too. Off, Mainline behaves exactly as it always has.
 - **Finding the session, for Amp:** Mainline searches for threads you own with
   `amp threads search "author:me pr:<number> repo:github.com/<owner>/<repo>"` and picks the
