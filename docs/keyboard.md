@@ -18,12 +18,13 @@ A key acts on the focused row unless noted.
 | `E`        | Open preview     | Opens the PR's preview deployment. Silent no-op if none.        |
 | `W`        | Post comment     | Opens the comment picker for the focused PR: canned comments scoped to its org/repo, type to filter, ↵ posts. Needs write actions. See [Comment templates](./settings.md#comments). |
 | `A`        | Run prompt       | Opens the prompt-template picker for the focused PR (or its whole stack). See [Prompt templates](./settings.md#prompts). |
+| `D`        | Open agent session | Opens the focused PR's existing Amp thread or Agent0 chat without sending a prompt. Needs session reuse enabled. See [Agent sessions](./agents.md). |
 | `N`        | Mark seen        | Clears the unread state.                                          |
 | `S`        | Postpone / resume | Postpones with your default duration, or resumes if already postponed. |
 | `X`        | Dismiss          | Removes the PR from the view.                                     |
 | `M`        | Merge            | Only when the PR is ready to merge. Needs write actions on.       |
 | `V`        | Multi-select     | Toggles multi-select mode.                                        |
-| `D`        | Toggle drafts    | Shows or hides draft PRs.                                         |
+| `⇧D`       | Toggle drafts    | Shows or hides draft PRs.                                         |
 | `Q`        | Mute / move up   | Inbox only. Mutes the PR, or moves a muted PR back up.            |
 | `R`        | Refresh          | Refetches now, whether or not a row is focused.                   |
 | `⌘Z`       | Undo             | Reverses the last triage action.                                 |
@@ -40,6 +41,7 @@ While the card is open:
 
 - `J` / `K` / arrows step through PRs and update the card in place.
 - `E` opens the PR's preview deployment.
+- `D` opens the PR's existing agent session without sending a prompt.
 - `Space` or `Esc` closes the card.
 
 ## Postpone and resume
