@@ -186,15 +186,20 @@ final class PRManager: ObservableObject {
                 for: target, enabled: FeatureFlagRegistry.sessionReuseEnabled && settings.offerSessionContinuation,
                 registry: SessionRegistry.load(), config: promptStore.config,
                 ampThreadId: ampId, agent0ThreadId: agent0Id) else {
+                TelemetryService.shared.recordAgentSessionOpen(.noSession)
                 showInfoToast("No agent session found for this PR.", symbol: "bubble.left.and.bubble.right", seconds: 6)
                 return
             }
             guard let url = PromptEngine.sessionURL(agent: session.agent, sessionId: session.sessionId) else {
+                TelemetryService.shared.recordAgentSessionOpen(.noWebSurface)
                 showInfoToast("This session has no web surface. Use Run Prompt to continue it.",
                               symbol: "bubble.left.and.bubble.right", seconds: 6)
                 return
             }
-            if !NSWorkspace.shared.open(url) {
+            if NSWorkspace.shared.open(url) {
+                TelemetryService.shared.recordAgentSessionOpen(.opened)
+            } else {
+                TelemetryService.shared.recordAgentSessionOpen(.openFailed)
                 showInfoToast("Couldn’t open the agent session.", symbol: "exclamationmark.triangle", seconds: 6)
             }
         }
