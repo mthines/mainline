@@ -49,11 +49,12 @@ final class AmpThreadLookupCache: ObservableObject {
         pump()
     }
 
-    /// Wait for this interactive lookup, sharing in-flight work and the scheduler's backoff.
+    /// Wait for this lookup independently of the picker, sharing in-flight work and backoff.
     func lookup(_ request: AmpThreadLookup.Request) async -> AmpThreadLookup.Match? {
         await withCheckedContinuation { continuation in
             lookups[request, default: []].append(continuation)
-            refresh(request)
+            schedule.enqueue(request, now: Date())
+            pump()
         }
     }
 
