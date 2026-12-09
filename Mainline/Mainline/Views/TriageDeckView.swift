@@ -26,6 +26,7 @@ enum TriageAction: Identifiable {
     case copyBranch
     case togglePin
     case runPrompt
+    case openAgentSession
     case addComment
 
     var id: String { label }
@@ -52,6 +53,7 @@ enum TriageAction: Identifiable {
         case .copyBranch:         return "Copy Branch Name"
         case .togglePin:          return "Pin / Unpin"
         case .runPrompt:          return "Run Prompt…"
+        case .openAgentSession:   return "Open Agent Session"
         case .addComment:         return "Comment…"
         }
     }
@@ -78,6 +80,7 @@ enum TriageAction: Identifiable {
         case .copyBranch:      return "doc.on.doc"
         case .togglePin:       return "pin"
         case .runPrompt:       return "terminal"
+        case .openAgentSession: return "bubble.left.and.bubble.right"
         case .addComment:      return "text.bubble"
         }
     }
@@ -1777,6 +1780,11 @@ struct TriageDeckView: View {
             promptMenu(for: pr, members: [pr], wholeStack: false, title: "Run Prompt")
         }
 
+        Button { handleTriageAction(.openAgentSession, on: pr) } label: {
+            Label("Open Agent Session", systemImage: "bubble.left.and.bubble.right")
+        }
+        .menuShortcut(.openAgentSession, settings)
+
         commentMenu(for: pr)
 
         // Close / reopen sit last and apart from everything else: they end (or
@@ -2210,6 +2218,10 @@ struct TriageDeckView: View {
                 if let pr = focusedPR { openPreview(pr) }
                 return nil
             }
+            if shortcutMatches(.openAgentSession, event: event) {
+                if let pr = focusedPR { handleTriageAction(.openAgentSession, on: pr) }
+                return nil
+            }
             if event.keyCode == 53 { manager.peekPR = nil; return nil }   // Esc
             return event
         }
@@ -2356,6 +2368,12 @@ struct TriageDeckView: View {
         // Pin / unpin the focused PR (floats it to the top of its group).
         if shortcutMatches(.togglePin, event: event) {
             if let pr = focusedPR { handleTriageAction(.togglePin, on: pr) }
+            return nil
+        }
+
+        // Opening is always scoped to the focused PR, even when a group header is hovered.
+        if shortcutMatches(.openAgentSession, event: event) {
+            if let pr = focusedPR { handleTriageAction(.openAgentSession, on: pr) }
             return nil
         }
 
@@ -2525,6 +2543,8 @@ struct TriageDeckView: View {
             copyLink(pr)
         case .copyBranch:
             copyBranch(pr)
+        case .openAgentSession:
+            manager.openAgentSession(for: pr)
         case .addComment:
             guard settings.writeActionsEnabled else {
                 presentWriteActionsDisabledAlert()

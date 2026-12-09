@@ -15,6 +15,7 @@ final class Agent0ThreadCache: ObservableObject {
     /// nodeId → (`updatedAt` it was read at, thread id or nil for "no Agent0 link").
     @Published private var entries: [String: (updatedAt: String, threadId: String?)] = [:]
     private var inFlight = Set<String>()
+    private var lookups: [String: [CheckedContinuation<String?, Never>]] = [:]
     private var client: GitHubClient?
 
     func configure(client: GitHubClient) { self.client = client }
@@ -25,6 +26,14 @@ final class Agent0ThreadCache: ObservableObject {
 
     /// nodeId → `updatedAt` for `Agent0ThreadLookup.prefetchTargets`.
     var cachedVersions: [String: String] { entries.mapValues(\.updatedAt) }
+
+    func lookup(_ pr: PRSnapshot) async -> String? {
+        load([pr])
+        guard inFlight.contains(pr.nodeId) else { return threadId(for: pr) }
+        return await withCheckedContinuation { continuation in
+            lookups[pr.nodeId, default: []].append(continuation)
+        }
+    }
 
     /// Reads the descriptions of `prs` not already current. Safe to call on every poll or picker open.
     func load(_ prs: [PRSnapshot]) {
@@ -41,8 +50,12 @@ final class Agent0ThreadCache: ObservableObject {
             for pr in stale {
                 self.inFlight.remove(pr.nodeId)
                 // A PR missing from the answer (failed request, unresolvable node) stays uncached.
-                guard let body = bodies[pr.nodeId] else { continue }
-                self.entries[pr.nodeId] = (pr.updatedAt, Agent0ThreadLookup.threadId(inBody: body))
+                if let body = bodies[pr.nodeId] {
+                    self.entries[pr.nodeId] = (pr.updatedAt, Agent0ThreadLookup.threadId(inBody: body))
+                }
+                for continuation in self.lookups.removeValue(forKey: pr.nodeId) ?? [] {
+                    continuation.resume(returning: self.threadId(for: pr))
+                }
             }
         }
     }

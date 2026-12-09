@@ -100,6 +100,7 @@ final class TelemetryService {
     private var settingChangedCounter: LongCounterSdk?
     private var attentionPolicyChangedCounter: LongCounterSdk?
     private var agentRunsCounter: LongCounterSdk?
+    private var agentSessionOpensCounter: LongCounterSdk?
     private var hookDecisionsCounter: LongCounterSdk?
     private var commentPostsCounter: LongCounterSdk?
 
@@ -320,6 +321,12 @@ final class TelemetryService {
         agentRunsCounter = meter
             .counterBuilder(name: "mainline.agent.runs")
             .setDescription("Agent launches from prompt templates, typed prompts and hooks, by origin, subject, scope and result")
+            .setUnit("1")
+            .build()
+
+        agentSessionOpensCounter = meter
+            .counterBuilder(name: "mainline.agent.session_opens")
+            .setDescription("Direct navigation to existing agent sessions by outcome; not agent launches")
             .setUnit("1")
             .build()
 
@@ -698,6 +705,24 @@ final class TelemetryService {
     //
     // Privacy: every attribute below is a fixed vocabulary. Template names, harness keys, check
     // names, repos, titles and comment text are user or repo data and never go in.
+
+    enum AgentSessionOpenOutcome: String {
+        case opened
+        case noSession = "no_session"
+        case noWebSurface = "no_web_surface"
+        case openFailed = "open_failed"
+    }
+
+    /// Direct navigation only. `opened` means macOS accepted the URL, not that the page loaded.
+    func recordAgentSessionOpen(_ outcome: AgentSessionOpenOutcome) {
+        guard MainlineSettings.shared.telemetryEnabled else { return }
+        ensureSetup()
+        let attrs: [String: AttributeValue] = ["agent.session_open.outcome": .string(outcome.rawValue)]
+        agentSessionOpensCounter?.add(value: 1, attribute: attrs)
+        if outcome == .openFailed {
+            emitLog(severity: .warn, body: "Agent session open failed", attributes: attrs)
+        }
+    }
 
     /// One attempt to start an agent session.
     /// - origin: "prompt_template" | "prompt_custom" | "hook"

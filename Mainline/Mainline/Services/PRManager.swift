@@ -153,6 +153,57 @@ final class PRManager: ObservableObject {
     /// `~/.config/mainline` prompt templates + harness config (Settings → Prompts).
     let promptStore = PromptTemplateStore()
     private var focusedAmpPR: AmpThreadLookup.Request?
+    private var openingAgentSession = false
+
+    /// Open one PR's existing conversation without invoking a prompt harness.
+    func openAgentSession(for pr: PRSnapshot) {
+        guard FeatureFlagRegistry.sessionReuseEnabled, settings.offerSessionContinuation else {
+            showInfoToast("Enable session reuse in Settings → Prompts and Experiments first.",
+                          symbol: "bubble.left.and.bubble.right", seconds: 6)
+            return
+        }
+        guard !openingAgentSession else { return }
+        openingAgentSession = true
+        showInfoToast("Finding agent session…", symbol: "bubble.left.and.bubble.right", seconds: 3)
+        Task {
+            defer { openingAgentSession = false }
+            let config = promptStore.config
+            let ampId: String?
+            if config.harnesses["amp"]?.canResumeSession == true {
+                ampId = await AmpThreadLookupCache.shared.lookup(
+                    AmpThreadLookup.Request(repo: pr.repoFullName, number: pr.number))?.id
+            } else {
+                ampId = nil
+            }
+            let agent0Id: String?
+            if ampId == nil, config.harnesses["agent0"]?.canResumeSession == true {
+                agent0Id = await Agent0ThreadCache.shared.lookup(pr)
+            } else {
+                agent0Id = nil
+            }
+            let target = PromptTarget(anchor: pr, members: [pr], wholeStack: false)
+            guard let session = PromptEngine.continueSession(
+                for: target, enabled: FeatureFlagRegistry.sessionReuseEnabled && settings.offerSessionContinuation,
+                registry: SessionRegistry.load(), config: promptStore.config,
+                ampThreadId: ampId, agent0ThreadId: agent0Id) else {
+                TelemetryService.shared.recordAgentSessionOpen(.noSession)
+                showInfoToast("No agent session found for this PR.", symbol: "bubble.left.and.bubble.right", seconds: 6)
+                return
+            }
+            guard let url = PromptEngine.sessionURL(agent: session.agent, sessionId: session.sessionId) else {
+                TelemetryService.shared.recordAgentSessionOpen(.noWebSurface)
+                showInfoToast("This session has no web surface. Use Run Prompt to continue it.",
+                              symbol: "bubble.left.and.bubble.right", seconds: 6)
+                return
+            }
+            if NSWorkspace.shared.open(url) {
+                TelemetryService.shared.recordAgentSessionOpen(.opened)
+            } else {
+                TelemetryService.shared.recordAgentSessionOpen(.openFailed)
+                showInfoToast("Couldn’t open the agent session.", symbol: "exclamationmark.triangle", seconds: 6)
+            }
+        }
+    }
 
     // MARK: - PR hooks (templates with `on:`)
 

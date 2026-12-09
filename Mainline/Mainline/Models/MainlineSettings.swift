@@ -84,6 +84,7 @@ enum InAppShortcut: String, CaseIterable, Identifiable, Codable {
     case togglePin
     case search
     case runPrompt
+    case openAgentSession
     case addComment
     case undo
 
@@ -109,6 +110,7 @@ enum InAppShortcut: String, CaseIterable, Identifiable, Codable {
         case .togglePin:        return "Pin / Unpin"
         case .search:           return "Find / Search"
         case .runPrompt:        return "Run Prompt Template"
+        case .openAgentSession: return "Open Agent Session"
         case .addComment:       return "Post Comment Template"
         case .undo:             return "Undo (⌘+key)"
         }
@@ -134,6 +136,7 @@ enum InAppShortcut: String, CaseIterable, Identifiable, Codable {
         case .togglePin:        return "p"   // "pin" — mnemonic (right-hand exception, like M/N)
         case .search:           return "f"   // "find" — mnemonic (freed by moving Mark Ready to "t")
         case .runPrompt:        return "a"   // "agent" — left-hand key (see left-hand default policy)
+        case .openAgentSession: return "d"
         case .addComment:       return "w"   // "write" — left-hand key (see left-hand default policy)
         case .undo:             return "z"
         }
@@ -159,6 +162,7 @@ enum InAppShortcut: String, CaseIterable, Identifiable, Codable {
         case .togglePin:        return "pin"
         case .search:           return "magnifyingglass"
         case .runPrompt:        return "terminal"
+        case .openAgentSession: return "bubble.left.and.bubble.right"
         case .addComment:       return "text.bubble"
         case .undo:             return "arrow.uturn.backward"
         }
@@ -239,6 +243,7 @@ final class KeyFocusStore: ObservableObject {
 #if DEBUG
 enum KeyHintChecks {
     static func run() {
+        ShortcutBindingChecks.run()
         let b = InAppShortcutBindings.defaults
         func labels(_ f: KeyFocusState, tab: ReviewTab = .inbox, write: Bool = false) -> [String] {
             KeyHints.hints(for: f, tab: tab, writeActionsEnabled: write, bindings: b).map(\.label)
@@ -330,10 +335,11 @@ struct InAppShortcutBindings: Equatable {
     var togglePin:       ShortcutBinding
     var search:          ShortcutBinding
     var runPrompt:       ShortcutBinding
+    var openAgentSession: ShortcutBinding
     var addComment:      ShortcutBinding
     var undo:            ShortcutBinding
 
-    /// Factory defaults — all bindings bare except undo = ⌘Z.
+    /// Factory defaults include ⇧D for drafts, ⇧C for branch, and ⌘Z for undo.
     static let defaults: InAppShortcutBindings = {
         let cmdRaw = NSEvent.ModifierFlags.command.rawValue
         return InAppShortcutBindings(
@@ -348,13 +354,14 @@ struct InAppShortcutBindings: Equatable {
             markSeen:        ShortcutBinding(key: "n"),
             dismiss:         ShortcutBinding(key: "x"),
             multiSelectToggle: ShortcutBinding(key: "v"),
-            toggleDrafts:    ShortcutBinding(key: "d"),
+            toggleDrafts:    ShortcutBinding(key: "d", modifiers: NSEvent.ModifierFlags.shift.rawValue),
             toggleMute:      ShortcutBinding(key: "q"),
             copyLink:        ShortcutBinding(key: "c"),
             copyBranch:      ShortcutBinding(key: "c", modifiers: NSEvent.ModifierFlags.shift.rawValue),
             togglePin:       ShortcutBinding(key: "p"),
             search:          ShortcutBinding(key: "f"),
             runPrompt:       ShortcutBinding(key: "a"),
+            openAgentSession: ShortcutBinding(key: "d"),
             addComment:      ShortcutBinding(key: "w"),
             undo:            ShortcutBinding(key: "z", modifiers: cmdRaw)
         )
@@ -381,6 +388,7 @@ struct InAppShortcutBindings: Equatable {
         case .togglePin:         return togglePin
         case .search:            return search
         case .runPrompt:         return runPrompt
+        case .openAgentSession:  return openAgentSession
         case .addComment:        return addComment
         case .undo:              return undo
         }
@@ -407,6 +415,7 @@ struct InAppShortcutBindings: Equatable {
         case .togglePin:         togglePin       = binding
         case .search:            search          = binding
         case .runPrompt:         runPrompt       = binding
+        case .openAgentSession:  openAgentSession = binding
         case .addComment:        addComment      = binding
         case .undo:              undo            = binding
         }
@@ -454,7 +463,7 @@ extension InAppShortcutBindings: Codable {
     enum CodingKeys: String, CodingKey {
         case navigateDown, navigateUp, peek, merge, markReady, refresh, openPreview,
              snooze, markSeen, dismiss, multiSelectToggle, toggleDrafts,
-             toggleMute, copyLink, copyBranch, togglePin, search, runPrompt, addComment, undo
+             toggleMute, copyLink, copyBranch, togglePin, search, runPrompt, openAgentSession, addComment, undo
     }
 
     /// Decode either the new `ShortcutBinding` object shape or the v1.25.0
@@ -567,6 +576,20 @@ extension InAppShortcutBindings: Codable {
                          togglePin, search, runPrompt, addComment, undo].contains(d.copyLink)
             copyLink = taken ? ShortcutBinding(key: "") : d.copyLink
         }
+
+        if container.contains(.openAgentSession) {
+            openAgentSession = try decodeBinding(.openAgentSession, default: d.openAgentSession)
+        } else {
+            let others = [navigateDown, navigateUp, peek, merge, markReady, refresh, openPreview,
+                          snooze, markSeen, dismiss, multiSelectToggle, toggleMute, copyLink,
+                          copyBranch, togglePin, search, runPrompt, addComment, undo]
+            // Free the old factory D only on upgrade. Never collide with a custom ⇧D.
+            if toggleDrafts == ShortcutBinding(key: "d") {
+                toggleDrafts = others.contains(d.toggleDrafts) ? ShortcutBinding(key: "") : d.toggleDrafts
+            }
+            openAgentSession = (others + [toggleDrafts]).contains(d.openAgentSession)
+                ? ShortcutBinding(key: "") : d.openAgentSession
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -589,10 +612,41 @@ extension InAppShortcutBindings: Codable {
         try container.encode(togglePin,        forKey: .togglePin)
         try container.encode(search,           forKey: .search)
         try container.encode(runPrompt,        forKey: .runPrompt)
+        try container.encode(openAgentSession, forKey: .openAgentSession)
         try container.encode(addComment,       forKey: .addComment)
         try container.encode(undo,             forKey: .undo)
     }
 }
+
+#if DEBUG
+enum ShortcutBindingChecks {
+    static func run() {
+        func decode(_ json: String) -> InAppShortcutBindings {
+            try! JSONDecoder().decode(InAppShortcutBindings.self, from: Data(json.utf8))
+        }
+        let defaults = InAppShortcutBindings.defaults
+        assert(defaults.openAgentSession == ShortcutBinding(key: "d"))
+        assert(defaults.toggleDrafts == ShortcutBinding(key: "d", modifiers: NSEvent.ModifierFlags.shift.rawValue))
+        assert(defaults.isValid)
+        for json in [#"{"toggleDrafts":"d"}"#, #"{"toggleDrafts":{"key":"d","modifiers":0}}"#] {
+            let migrated = decode(json)
+            assert(migrated.openAgentSession == defaults.openAgentSession && migrated.toggleDrafts == defaults.toggleDrafts)
+            assert(migrated.isValid)
+        }
+        let custom = decode(#"{"toggleDrafts":"g","openPreview":"d"}"#)
+        assert(custom.toggleDrafts.key == "g" && custom.openPreview.key == "d" && custom.openAgentSession.key.isEmpty)
+        let shiftTaken = decode("{\"toggleDrafts\":\"d\",\"openPreview\":{\"key\":\"d\",\"modifiers\":\(NSEvent.ModifierFlags.shift.rawValue)}}")
+        assert(shiftTaken.toggleDrafts.key.isEmpty && shiftTaken.openAgentSession == defaults.openAgentSession && shiftTaken.isValid)
+        let explicit = decode(#"{"toggleDrafts":"d","openAgentSession":"g"}"#)
+        assert(explicit.toggleDrafts == ShortcutBinding(key: "d") && explicit.openAgentSession == ShortcutBinding(key: "g"))
+        let roundTrip = try! JSONDecoder().decode(InAppShortcutBindings.self, from: JSONEncoder().encode(explicit))
+        assert(roundTrip == explicit)
+        var rebound = defaults
+        rebound.setBinding(ShortcutBinding(key: "b"), for: .openAgentSession)
+        assert(rebound.binding(for: .openAgentSession) == ShortcutBinding(key: "b"))
+    }
+}
+#endif
 
 // MARK: - MergeMethodPreference
 

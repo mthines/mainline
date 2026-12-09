@@ -130,6 +130,7 @@ enum AmpThreadLookup {
         private var failures: [Request: Failure] = [:]
         private var background: [Request] = []
         private var interactive: Request?
+        private var awaited: [Request] = []
         private var active: Set<Request> = []
         private var backgroundStarts: [Date] = []
         private var pausedUntil = Date.distantPast
@@ -140,7 +141,7 @@ enum AmpThreadLookup {
         }
 
         func isLoading(_ request: Request, now: Date) -> Bool {
-            active.contains(request) || (interactive == request && now >= pausedUntil)
+            active.contains(request) || ((interactive == request || awaited.contains(request)) && now >= pausedUntil)
         }
 
         func diagnostic(_ request: Request, now: Date) -> String? {
@@ -154,7 +155,9 @@ enum AmpThreadLookup {
             expireEntries(now: now)
             failures = failures.filter { now.timeIntervalSince($0.value.at) < Self.failureTTL }
             var seen: Set<Request> = []
-            background = requests.filter { $0 != interactive && seen.insert($0).inserted && needsLookup($0, now: now) }
+            background = requests.filter {
+                $0 != interactive && !awaited.contains($0) && seen.insert($0).inserted && needsLookup($0, now: now)
+            }
         }
 
         mutating func expireEntries(now: Date) {
@@ -172,8 +175,16 @@ enum AmpThreadLookup {
         }
 
         mutating func request(_ request: Request?, now: Date) {
-            interactive = request.flatMap { needsLookup($0, now: now) ? $0 : nil }
+            interactive = request.flatMap { !awaited.contains($0) && needsLookup($0, now: now) ? $0 : nil }
             if let request { background.removeAll { $0 == request } }
+        }
+
+        /// An explicit action must finish even if the picker closes or changes target.
+        mutating func enqueue(_ request: Request, now: Date) {
+            guard !awaited.contains(request), needsLookup(request, now: now) else { return }
+            awaited.append(request)
+            if interactive == request { interactive = nil }
+            background.removeAll { $0 == request }
         }
 
         private func needsLookup(_ request: Request, now: Date) -> Bool {
@@ -186,6 +197,11 @@ enum AmpThreadLookup {
 
         mutating func startNext(now: Date) -> Request? {
             guard active.count < Self.maxConcurrent, now >= pausedUntil else { return nil }
+            if !awaited.isEmpty {
+                let request = awaited.removeFirst()
+                active.insert(request)
+                return request
+            }
             if let request = interactive {
                 interactive = nil
                 active.insert(request)
@@ -200,8 +216,8 @@ enum AmpThreadLookup {
         }
 
         func nextWake(now: Date) -> Date? {
-            guard active.count < Self.maxConcurrent, interactive != nil || !background.isEmpty else { return nil }
-            if interactive != nil { return pausedUntil > now ? pausedUntil : nil }
+            guard active.count < Self.maxConcurrent, !awaited.isEmpty || interactive != nil || !background.isEmpty else { return nil }
+            if !awaited.isEmpty || interactive != nil { return pausedUntil > now ? pausedUntil : nil }
             let budgetUntil = backgroundStarts.count >= Self.backgroundBudget
                 ? backgroundStarts[0].addingTimeInterval(Self.budgetWindow) : .distantPast
             let wake = max(pausedUntil, budgetUntil)
@@ -278,6 +294,8 @@ enum AmpThreadLookupChecks {
         print("AMP OVERVIEW PREFETCH SCOPE CHECKS OK")
         scheduleChecks(match: sampleMatch)
         print("AMP PREFETCH, CACHE AND BACKOFF CHECKS OK")
+        awaitedLookupChecks(match: sampleMatch)
+        print("AMP AWAITED LOOKUP LIFETIME CHECKS OK")
     }
 
     private static func overviewChecks() {
@@ -357,6 +375,58 @@ enum AmpThreadLookupChecks {
         assert(retryAfter.nextWake(now: now) == now.addingTimeInterval(75))
         retryAfter.prefetch([], now: now)
         assert(retryAfter.nextWake(now: now) == nil, "leaving the overview clears queued prefetches")
+    }
+
+    private static func awaitedLookupChecks(match: AmpThreadLookup.Match) {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let requests = (1...4).map { AmpThreadLookup.Request(repo: "acme/widgets", number: $0) }
+        let target = requests[2]
+        let other = requests[3]
+        for picker in [nil, other] as [AmpThreadLookup.Request?] {
+            var queue = AmpThreadLookup.Schedule()
+            queue.prefetch(requests, now: now)
+            assert(queue.startNext(now: now) == requests[0])
+            assert(queue.startNext(now: now) == requests[1])
+            queue.request(target, now: now)
+            queue.enqueue(target, now: now)
+            queue.enqueue(target, now: now)
+            queue.request(picker, now: now)
+            queue.prefetch([], now: now)
+            assert(queue.isLoading(target, now: now) && queue.match(target) == nil,
+                   "a waiter cannot complete empty when picker or overview work is cleared/replaced")
+            assert(queue.startNext(now: now) == nil, "awaited lookups respect busy capacity")
+            queue.enqueue(other, now: now)
+            queue.finish(requests[0], outcome: .none, now: now)
+            assert(queue.startNext(now: now) == target, "the oldest awaited action gets the next slot")
+            assert(queue.isLoading(target, now: now), "the waiter stays loading until its lookup finishes")
+            queue.enqueue(target, now: now)
+            queue.finish(target, outcome: .found(match), now: now)
+            assert(!queue.isLoading(target, now: now) && queue.match(target) == match,
+                   "the waiter receives its match, not the picker's replacement result")
+            queue.enqueue(target, now: now)
+            assert(!queue.isLoading(target, now: now), "a cache hit completes without another lookup")
+            assert(queue.startNext(now: now) == other, "queued and active duplicates never run again")
+            queue.finish(other, outcome: .none, now: now)
+            queue.enqueue(other, now: now)
+            assert(!queue.isLoading(other, now: now) && queue.match(other) == nil,
+                   "a confirmed no-match completes and remains cached")
+            assert(queue.startNext(now: now) == nil)
+        }
+
+        var paused = AmpThreadLookup.Schedule()
+        paused.finish(requests[0], outcome: .rateLimited(retryAfter: 75), now: now)
+        paused.enqueue(target, now: now)
+        paused.request(nil, now: now)
+        assert(paused.startNext(now: now) == nil && !paused.isLoading(target, now: now),
+               "a rate limit still lets the caller return its fallback rather than wait through backoff")
+        assert(paused.diagnostic(target, now: now) == "Amp rate limited · paused lookups")
+        let retry = now.addingTimeInterval(75)
+        assert(paused.nextWake(now: now) == retry)
+        assert(paused.startNext(now: retry) == target, "retained work still obeys Retry-After")
+        paused.finish(target, outcome: .unavailable(reason: "offline"), now: retry)
+        paused.enqueue(target, now: retry)
+        assert(!paused.isLoading(target, now: retry) && paused.startNext(now: retry) == nil,
+               "failed awaited lookups keep the existing short failure backoff")
     }
 }
 #endif

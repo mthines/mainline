@@ -100,8 +100,15 @@ telemetry silently does nothing (correct for dev builds without the token).
 | `mainline.setting.changed`         | counter   | `setting.name`, `setting.enabled`                        |
 | `mainline.attention_policy.changed`| counter   | `attention.event`, `attention.level`                     |
 | `mainline.agent.runs`              | counter   | `agent.origin` (`prompt_template`, `prompt_custom`, `hook`), `agent.subject` (`pr`, `issue`, `check`), `agent.scope` (`single`, `stack`, `group`), `agent.result`, `error.type` (failure only) |
+| `mainline.agent.session_opens`     | counter   | `agent.session_open.outcome` (`opened`, `no_session`, `no_web_surface`, `open_failed`) |
 | `mainline.hook.decisions`          | counter   | `hook.decision` (`matched`, `no_match`, `throttled`, `held`, `skipped`, `cancelled`), `hook.subject`, `hook.trigger`, `hook.reason` (`paused`, `rate_limited`, `flag_off`, `muted`, `notifications_off`, `max_runs`) |
 | `mainline.comment.posts`           | counter   | `comment.source` (`template`, `typed`), `comment.result` (`success`, `failure`, `writes_off`, `empty`) |
+
+Direct session navigation is counted separately from agent launches. `opened` means macOS
+accepted the URL, not that the remote page loaded. Missing sessions and sessions without a web
+surface are outcomes, not errors; `open_failed` also emits a warning. Feature-disabled calls and
+duplicate calls ignored while an open is in progress record nothing. No session IDs, URLs or PR
+data are included. Like every signal here, recording requires telemetry opt-in.
 
 Agent runs, hook decisions and comment posts carry fixed vocabularies only: never template
 names, harness keys, check names, repos, titles or comment text. To answer "why did my hook not
@@ -125,6 +132,7 @@ Structured log records for key lifecycle events:
 | `Token invalid`      | WARN     | —                                                 |
 | `Setting changed`    | INFO     | `setting.name`, `setting.enabled`                 |
 | `Attention policy changed` | INFO | `attention.event`, `attention.level`            |
+| `Agent session open failed` | WARN | `agent.session_open.outcome` (`open_failed`)    |
 
 ### Resource attributes (on every signal)
 
