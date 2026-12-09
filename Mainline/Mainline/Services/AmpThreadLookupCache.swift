@@ -18,6 +18,7 @@ final class AmpThreadLookupCache: ObservableObject {
     private var schedule = AmpThreadLookup.Schedule()
     private var foreground: AmpThreadLookup.Request?
     private var wakeTask: Task<Void, Never>?
+    private var lookups: [AmpThreadLookup.Request: [CheckedContinuation<AmpThreadLookup.Match?, Never>]] = [:]
     static let shared = AmpThreadLookupCache()
 
     func match(_ request: AmpThreadLookup.Request) -> AmpThreadLookup.Match? {
@@ -48,6 +49,14 @@ final class AmpThreadLookupCache: ObservableObject {
         pump()
     }
 
+    /// Wait for this interactive lookup, sharing in-flight work and the scheduler's backoff.
+    func lookup(_ request: AmpThreadLookup.Request) async -> AmpThreadLookup.Match? {
+        await withCheckedContinuation { continuation in
+            lookups[request, default: []].append(continuation)
+            refresh(request)
+        }
+    }
+
     private func pump() {
         wakeTask?.cancel()
         wakeTask = nil
@@ -65,6 +74,12 @@ final class AmpThreadLookupCache: ObservableObject {
                             diagnostic: schedule.diagnostic($0, now: now))
         }
         if state != foregroundState { foregroundState = state }
+        for request in Array(lookups.keys) where !schedule.isLoading(request, now: now) {
+            let match = schedule.match(request)
+            for continuation in lookups.removeValue(forKey: request) ?? [] {
+                continuation.resume(returning: match)
+            }
+        }
         if let wake = [schedule.nextWake(now: now), schedule.nextHitExpiry].compactMap({ $0 }).min() {
             let delay = min(wake.timeIntervalSince(now), 3_600)
             wakeTask = Task { [weak self] in

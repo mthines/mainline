@@ -62,6 +62,12 @@ When a PR is opened from a Claude Code session or an Amp thread, Mainline can co
 that same session the next time you run a prompt on it, instead of always starting a
 fresh one.
 
+- **Open without prompting:** focus a PR and press **D**, or right-click → **Open Agent Session**,
+  to view its existing Amp thread or Agent0 chat. No prompt is sent and no session is created.
+  This uses the same session-reuse settings and discovery priority as Continue session.
+  If no session is found, Mainline explains that; terminal-only Claude Code sessions still
+  use **A** to continue. Rebind the action in Settings → Keyboard. Draft visibility moves
+  to **Shift+D** by default; custom bindings are preserved, and an occupied default stays unbound.
 - **On by default:** the `session-reuse` flag defaults to on for everyone (a developer override
   in Settings → Experiments can still turn it off), and **Offer "Continue session" when one was
   recorded** in Settings → Prompts is on too. Off, Mainline behaves exactly as it always has.

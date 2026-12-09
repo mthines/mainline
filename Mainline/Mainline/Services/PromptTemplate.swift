@@ -937,6 +937,23 @@ enum PromptEngine {
         return (entry.agent, entry.sessionId)
     }
 
+    /// Opens an existing conversation only. Never use a resumeCommand here: it sends a prompt.
+    static func sessionURL(agent: String, sessionId: String) -> URL? {
+        switch agent {
+        case "amp":
+            guard sessionId.hasPrefix("T-"), UUID(uuidString: String(sessionId.dropFirst(2))) != nil else { return nil }
+            return URL(string: "https://ampcode.com/threads/\(sessionId)")
+        case "agent0":
+            guard UUID(uuidString: sessionId) != nil else { return nil }
+            var url = URLComponents(string: "https://app.dash0.com/goto/agent0")!
+            url.queryItems = [URLQueryItem(name: "thread_id", value: sessionId),
+                              URLQueryItem(name: "dataset", value: "default")]
+            return url.url
+        default:
+            return nil
+        }
+    }
+
     /// `validate` minus what must not stop a run: a bad `when:` only affects suggestions.
     static func blockingErrors(_ template: PromptTemplate, config: PromptConfig) -> [PromptError] {
         validate(template, config: config).filter {
@@ -1769,6 +1786,19 @@ enum PromptTemplateChecks {
                "a disabled agent0 harness is never offered")
         assert(PromptEngine.continueSession(for: stackedSolo, enabled: true, registry: registryWithClaude, config: cfg, ampThreadId: "T-thread") == nil,
                "a whole-stack target has no single PR to resume for")
+
+        let sessionId = "0e78ee23-6aad-4100-baea-6d774e5125b2"
+        assert(PromptEngine.sessionURL(agent: "amp", sessionId: "T-" + sessionId)?.absoluteString
+               == "https://ampcode.com/threads/T-" + sessionId)
+        let agent0URL = PromptEngine.sessionURL(agent: "agent0", sessionId: sessionId)!
+        assert(agent0URL.absoluteString == "https://app.dash0.com/goto/agent0?thread_id=\(sessionId)&dataset=default",
+               "direct open contains only the destination, never auto_submit or initial_prompt")
+        for invalid in ["", "not-a-session", sessionId + "&auto_submit=true", "../" + sessionId] {
+            assert(PromptEngine.sessionURL(agent: "amp", sessionId: invalid) == nil)
+            assert(PromptEngine.sessionURL(agent: "agent0", sessionId: invalid) == nil)
+        }
+        assert(PromptEngine.sessionURL(agent: "claude", sessionId: sessionId) == nil,
+               "terminal-only sessions have no web surface")
 
         issueChecks(cfg)
     }
