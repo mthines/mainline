@@ -362,26 +362,38 @@ struct HookEditorSheet: View {
 
     // MARK: Model
 
-    /// Aliases the Claude CLI resolves to its newest model of that family. A full model ID can be typed instead.
-    private static let modelPresets = ["haiku", "sonnet", "opus"]
+    /// Presets per harness. Claude takes aliases it resolves to its newest model of that family; Amp takes
+    /// `provider/name` (`amp models` lists them). A full model ID can be typed instead.
+    private static let modelPresets: [(harness: String, label: String, models: [String])] = [
+        ("claude", "Claude", ["haiku", "sonnet", "opus"]),
+        ("amp", "Amp", ["anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5",
+                        "openai/gpt-6-astra", "openai/gpt-6.2-sol"]),
+    ]
 
     private var modelField: some View {
         let trimmed = draft.model.trimmingCharacters(in: .whitespaces)
-        let supported = draft.harnessKeys.contains { store.config.harnesses[$0]?.validModelCommand != nil }
+        let supported = draft.harnessKeys.contains {
+            !draft.model(for: $0).isEmpty && store.config.harnesses[$0]?.validModelCommand != nil
+        }
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 TextField("Model", text: $draft.model, prompt: Text("Harness default"))
                     .textFieldStyle(.roundedBorder)
                 Menu {
                     Button("Harness default") { draft.model = "" }
-                    Divider()
-                    ForEach(Self.modelPresets, id: \.self) { preset in Button(preset) { draft.model = preset } }
+                    ForEach(Self.modelPresets, id: \.harness) { group in
+                        Divider()
+                        Text(group.label)
+                        ForEach(group.models, id: \.self) { model in
+                            Button(model) { draft.model = PromptTemplate.modelSpec(draft.model, setting: model, for: group.harness) }
+                        }
+                    }
                 } label: { Image(systemName: "chevron.down") }
                     .menuStyle(.borderlessButton).fixedSize()
             }
             Text(!trimmed.isEmpty && !supported
-                 ? "None of this template's harnesses has a `modelCommand` in config.json, so the model is ignored."
-                 : "An alias (haiku, sonnet, opus) or a full model ID such as claude-sonnet-5-5. Empty uses the harness default.")
+                 ? "None of this template's harnesses has a `modelCommand` in config.json for this model, so it is ignored."
+                 : "Per harness, e.g. claude=haiku, amp=openai/gpt-6-astra. A bare value applies to every harness without its own. Empty uses the harness default.")
                 .font(.caption)
                 .foregroundStyle(!trimmed.isEmpty && !supported ? Color.orange : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)

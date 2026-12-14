@@ -66,8 +66,10 @@ struct PromptTemplate: Identifiable, Equatable {
     /// 0 = no cap (the 30-minute cooldown and the hourly cap still apply).
     var hookMaxRuns: Int = 0
     /// `model: haiku` — the AI model this template runs on (whatever the harness's `modelCommand`
-    /// accepts: an alias such as `haiku` / `sonnet` / `opus`, or a full model ID). Empty = the
-    /// harness's own default. Ignored by a harness that has no `modelCommand`.
+    /// accepts: Claude takes an alias such as `haiku` / `sonnet` / `opus` or a full model ID, Amp a
+    /// `provider/name` such as `openai/gpt-6-astra`). Empty = the harness's own default. Ignored by a
+    /// harness that has no `modelCommand`. Harnesses name models differently, so the value can be per
+    /// harness: `claude=haiku, amp=openai/gpt-6-astra` (see `model(for:)`).
     var model: String = ""
 
     var id: String { fileName }
@@ -78,11 +80,42 @@ struct PromptTemplate: Identifiable, Equatable {
         return ([harness] + extraHarnesses).filter { seen.insert($0).inserted }
     }
 
+    /// The model for harness `key` out of `model`, which is a comma-separated list: `key=value` entries
+    /// belong to that harness, a bare value is the fallback for every harness without its own entry.
+    /// Empty when neither applies. Idempotent: a resolved single value resolves to itself.
+    func model(for key: String) -> String {
+        var fallback = ""
+        for entry in model.split(separator: ",") {
+            let entry = entry.trimmingCharacters(in: .whitespaces)
+            if let eq = entry.firstIndex(of: "=") {
+                let name = entry[..<eq].trimmingCharacters(in: .whitespaces)
+                let value = entry[entry.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+                if name.caseInsensitiveCompare(key) == .orderedSame { return value }
+            } else if fallback.isEmpty {
+                fallback = entry
+            }
+        }
+        return fallback
+    }
+
+    /// `spec` with harness `key`'s entry set to `value` (removed when `value` is empty); every other
+    /// entry, including a bare fallback, is kept. How the editor's presets add to a per-harness list.
+    static func modelSpec(_ spec: String, setting value: String, for key: String) -> String {
+        var entries = spec.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { entry in
+            guard let eq = entry.firstIndex(of: "=") else { return true }
+            return entry[..<eq].trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(key) != .orderedSame
+        }
+        let value = value.trimmingCharacters(in: .whitespaces)
+        if !value.isEmpty { entries.append("\(key)=\(value)") }
+        return entries.joined(separator: ", ")
+    }
+
     /// The template as it runs on `key`: that harness, its own prompt text if it has one,
     /// and no other harnesses.
     func resolved(for key: String) -> PromptTemplate {
         var copy = self
         copy.harness = key
+        copy.model = model(for: key)
         copy.body = harnessBodies[key] ?? body
         copy.extraHarnesses = []
         copy.harnessBodies = [:]
@@ -233,7 +266,10 @@ struct PromptConfig: Codable, Equatable {
             // continue` resumes a thread's own conversation the same way. Best-effort default —
             // it's a plain string here, fully editable if Amp's CLI changes.
             "amp": HarnessConfig(label: "Amp", command: "echo {{prompt}} | amp", url: nil,
-                                 resumeCommand: "echo {{prompt}} | amp threads continue {{session}}"),
+                                 resumeCommand: "echo {{prompt}} | amp threads continue {{session}}",
+                                 // `--mode` takes a smart/rush-style mode or a model as `provider/name`
+                                 // (`amp models` lists them), so one template can use GPT or Claude here.
+                                 modelCommand: "echo {{prompt}} | amp --mode {{model}}"),
             // Analysing telemetry and verifying previews: opens in the browser.
             "agent0": HarnessConfig(label: "Agent0", command: nil,
                                     url: "https://app.dash0.com/goto/agent0?auto_submit=true&initial_prompt={{prompt}}",
@@ -919,12 +955,10 @@ enum PromptEngine {
         errors.append(contentsOf: PromptState.parse(template.when).unknown.map(PromptError.unknownStateToken))
         // `launch` refuses a quoted placeholder in `modelCommand` only when a model applies; surface it
         // here too, so the editor warns and a hook fails before its countdown, not after.
-        if !template.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            for key in template.harnessKeys {
-                guard let harness = config.harnesses[key], harness.isEnabled, let modelCommand = harness.validModelCommand,
-                      let bad = quotedPlaceholders(in: modelCommand).first else { continue }
-                if !errors.contains(.placeholderInQuotes(bad)) { errors.append(.placeholderInQuotes(bad)) }
-            }
+        for key in template.harnessKeys where !template.model(for: key).isEmpty {
+            guard let harness = config.harnesses[key], harness.isEnabled, let modelCommand = harness.validModelCommand,
+                  let bad = quotedPlaceholders(in: modelCommand).first else { continue }
+            if !errors.contains(.placeholderInQuotes(bad)) { errors.append(.placeholderInQuotes(bad)) }
         }
         if template.checkout, let bad = quotedPlaceholders(in: config.checkout).first {
             errors.append(.placeholderInQuotes(bad))
@@ -1278,13 +1312,19 @@ enum PromptStarters {
     ---------------------
     Add `model:` to run one template on a specific model; templates without it use the
     harness's own default. Whatever you write is passed to the harness's `modelCommand`
-    (config.json), where it fills {{model}}. The default Claude harness takes an alias
-    (haiku, sonnet, opus) or a full model ID:
+    (config.json), where it fills {{model}}. Claude takes an alias (haiku, sonnet, opus) or a
+    full model ID; Amp takes `provider/name` (run `amp models` to list them), so it can use
+    GPT as well as Claude:
 
         model: haiku
 
-    A harness with no `modelCommand` (Agent0, Amp by default) ignores `model:`, and so does
-    "Continue session", which keeps the session's own model. See config.json below.
+    Harnesses name models differently, so list one per harness when a template offers several.
+    A bare value is the fallback for harnesses without their own entry:
+
+        model: claude=haiku, amp=openai/gpt-6-astra
+
+    A harness with no `modelCommand` (Agent0) ignores `model:`, and so does "Continue
+    session", which keeps the session's own model. See config.json below.
 
     Suggesting templates by PR state
     --------------------------------
@@ -1796,6 +1836,25 @@ enum PromptTemplateChecks {
         assert(PromptEngine.validate(noModelTpl, config: badModel).isEmpty, "…but only when the template sets a model")
         var modelInBody = modelTpl!; modelInBody.body = "use {{model}}"
         assert(PromptEngine.validate(modelInBody, config: cfg).contains(.unknownPlaceholder("model")), "{{model}} is not a body placeholder")
+        // Per-harness models: `key=value` entries, a bare fallback, and the Amp launch.
+        var modelMulti = modelTpl!; modelMulti.model = "claude=haiku, amp=openai/gpt-6-astra"
+        assert(modelMulti.model(for: "claude") == "haiku" && modelMulti.model(for: "amp") == "openai/gpt-6-astra" && modelMulti.model(for: "agent0") == "",
+               "a per-harness model picks that harness's entry and nothing for the others")
+        modelMulti.model = "claude=haiku, opus"
+        assert(modelMulti.model(for: "claude") == "haiku" && modelMulti.model(for: "amp") == "opus", "a bare value is the fallback for harnesses without an entry")
+        assert(modelMulti.resolved(for: "amp").model == "opus" && modelMulti.resolved(for: "amp").resolved(for: "amp").model == "opus", "resolving picks the one value, idempotently")
+        assert(PromptTemplate.modelSpec("claude=haiku, amp=x", setting: "opus", for: "claude") == "amp=x, claude=opus", "a preset replaces only its own harness's entry")
+        assert(PromptTemplate.modelSpec("claude=haiku", setting: "", for: "claude") == "", "an empty preset removes the entry")
+        func ampScript(model: String?) -> String? {
+            if case .terminal(let script, _)? = try? PromptEngine.launch(
+                prompt: "p", harnessKey: "amp", config: cfg, context: ctx, checkout: false,
+                workingDirectory: nil, promptFile: "/tmp/p", model: model) { return script }
+            return nil
+        }
+        assert(ampScript(model: "openai/gpt-6-astra")?.contains("echo \"$(cat '/tmp/p')\" | amp --mode 'openai/gpt-6-astra'") == true, "amp launches with --mode <provider/name>")
+        assert(ampScript(model: nil)?.contains("| amp\n") == true && ampScript(model: nil)?.contains("--mode") == false, "amp without a model runs the plain command")
+        let preAmp = try? JSONDecoder().decode(PromptConfig.self, from: Data(#"{"harnesses":{"amp":{"label":"Amp","command":"echo {{prompt}} | amp"}}}"#.utf8))
+        assert(preAmp?.harnesses["amp"]?.modelCommand == cfg.harnesses["amp"]?.modelCommand && preAmp?.harnesses["amp"]?.validModelCommand != nil, "an old config.json gets amp's modelCommand backfilled")
         print("PROMPT MODEL CHECKS OK")
 
         // Rendering.
