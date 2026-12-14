@@ -917,6 +917,15 @@ enum PromptEngine {
             }
         }
         errors.append(contentsOf: PromptState.parse(template.when).unknown.map(PromptError.unknownStateToken))
+        // `launch` refuses a quoted placeholder in `modelCommand` only when a model applies; surface it
+        // here too, so the editor warns and a hook fails before its countdown, not after.
+        if !template.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            for key in template.harnessKeys {
+                guard let harness = config.harnesses[key], harness.isEnabled, let modelCommand = harness.validModelCommand,
+                      let bad = quotedPlaceholders(in: modelCommand).first else { continue }
+                if !errors.contains(.placeholderInQuotes(bad)) { errors.append(.placeholderInQuotes(bad)) }
+            }
+        }
         if template.checkout, let bad = quotedPlaceholders(in: config.checkout).first {
             errors.append(.placeholderInQuotes(bad))
         }
@@ -1780,6 +1789,11 @@ enum PromptTemplateChecks {
         badModel.harnesses["claude"]?.modelCommand = "claude --model \"{{model}}\" {{prompt}}"
         assert((try? PromptEngine.launch(prompt: "p", harnessKey: "claude", config: badModel, context: ctx, checkout: false,
                                          workingDirectory: nil, promptFile: "/tmp/p", model: "opus")) == nil, "a quoted {{model}} is refused")
+        assert(PromptEngine.validate(modelTpl!, config: badModel).contains(.placeholderInQuotes("model")),
+               "a quoted {{model}} in modelCommand is a validation error, not only a launch failure")
+        assert(!PromptEngine.blockingErrors(modelTpl!, config: badModel).isEmpty, "…and it blocks a run before a hook's countdown")
+        var noModelTpl = modelTpl!; noModelTpl.model = ""
+        assert(PromptEngine.validate(noModelTpl, config: badModel).isEmpty, "…but only when the template sets a model")
         var modelInBody = modelTpl!; modelInBody.body = "use {{model}}"
         assert(PromptEngine.validate(modelInBody, config: cfg).contains(.unknownPlaceholder("model")), "{{model}} is not a body placeholder")
         print("PROMPT MODEL CHECKS OK")
