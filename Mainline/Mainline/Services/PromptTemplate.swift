@@ -240,6 +240,10 @@ struct PromptConfig: Codable, Equatable {
         return harnesses
     }
 
+    /// Default `command`s earlier versions wrote into `config.json`: they are still "the stock command",
+    /// so the backfill above still adds the model launch to a config that carries one.
+    private static let legacyDefaultCommands: [String: [String]] = ["amp": ["echo {{prompt}} | amp"]]
+
     /// Same problem as `resumeCommand` above, for `modelCommand`: a `config.json` written before it
     /// existed has a `claude` object with no such key, and the whole `harnesses` dict wins over the
     /// default, so `model:` in a template would silently do nothing for anyone who had customized
@@ -249,10 +253,6 @@ struct PromptConfig: Codable, Equatable {
     /// {{prompt}}`) would launch a `model:` template without the user's flags. Such a harness keeps
     /// no `modelCommand` until the user writes one. A real value or an explicit `""` (opt-out) is
     /// never touched.
-    /// Default `command`s earlier versions wrote into `config.json`: they are still "the stock command",
-    /// so the backfill above still adds the model launch to a config that carries one.
-    private static let legacyDefaultCommands: [String: [String]] = ["amp": ["echo {{prompt}} | amp"]]
-
     private static func backfillingModelCommand(_ harnesses: [String: HarnessConfig], default d: PromptConfig) -> [String: HarnessConfig] {
         var harnesses = harnesses
         for key in d.harnesses.keys {
