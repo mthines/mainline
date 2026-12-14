@@ -249,12 +249,17 @@ struct PromptConfig: Codable, Equatable {
     /// {{prompt}}`) would launch a `model:` template without the user's flags. Such a harness keeps
     /// no `modelCommand` until the user writes one. A real value or an explicit `""` (opt-out) is
     /// never touched.
+    /// Default `command`s earlier versions wrote into `config.json`: they are still "the stock command",
+    /// so the backfill above still adds the model launch to a config that carries one.
+    private static let legacyDefaultCommands: [String: [String]] = ["amp": ["echo {{prompt}} | amp"]]
+
     private static func backfillingModelCommand(_ harnesses: [String: HarnessConfig], default d: PromptConfig) -> [String: HarnessConfig] {
         var harnesses = harnesses
         for key in d.harnesses.keys {
+            let command = harnesses[key]?.command?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stock = [d.harnesses[key]?.command] + (legacyDefaultCommands[key] ?? []).map { Optional($0) }
             guard harnesses[key]?.modelCommand == nil, let defaultModel = d.harnesses[key]?.modelCommand,
-                  harnesses[key]?.command?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    == d.harnesses[key]?.command?.trimmingCharacters(in: .whitespacesAndNewlines) else { continue }
+                  stock.contains(where: { $0?.trimmingCharacters(in: .whitespacesAndNewlines) == command }) else { continue }
             harnesses[key]?.modelCommand = defaultModel
         }
         return harnesses
@@ -271,9 +276,11 @@ struct PromptConfig: Codable, Equatable {
                                     modelCommand: "claude --model {{model}} {{prompt}}"),
             // Amp: piped stdin becomes the first message in Amp's interactive CLI; `threads
             // continue` resumes a thread's own conversation the same way. Best-effort default —
-            // it's a plain string here, fully editable if Amp's CLI changes.
-            "amp": HarnessConfig(label: "Amp", command: "echo {{prompt}} | amp", url: nil,
-                                 resumeCommand: "echo {{prompt}} | amp threads continue {{session}}",
+            // it's a plain string here, fully editable if Amp's CLI changes. `printf '%s\n'` rather
+            // than `echo`: zsh's `echo` expands backslash escapes, so a `\n` or `\t` in the prompt
+            // would reach Amp as a newline or tab.
+            "amp": HarnessConfig(label: "Amp", command: "printf '%s\\n' {{prompt}} | amp", url: nil,
+                                 resumeCommand: "printf '%s\\n' {{prompt}} | amp threads continue {{session}}",
                                  // `--mode` takes a smart/rush-style mode or a model as `provider/name`
                                  // (`amp models` lists them), so one template can use GPT or Claude here.
                                  //
@@ -1874,6 +1881,8 @@ enum PromptTemplateChecks {
         }
         assert(ampScript(model: "openai/gpt-6-astra")?.contains("printf '%s\\n' \"$(cat '/tmp/p')\" | amp --mode 'openai/gpt-6-astra'") == true, "amp launches with --mode <provider/name>")
         assert(ampScript(model: nil)?.contains("| amp\n") == true && ampScript(model: nil)?.contains("--mode") == false, "amp without a model runs the plain command")
+        assert(cfg.harnesses["amp"]?.command == "printf '%s\\n' {{prompt}} | amp" && cfg.harnesses["amp"]?.resumeCommand?.hasPrefix("printf") == true,
+               "amp's default commands pass the prompt through printf, which keeps backslashes, not echo")
         let preAmp = try? JSONDecoder().decode(PromptConfig.self, from: Data(#"{"harnesses":{"amp":{"label":"Amp","command":"echo {{prompt}} | amp"}}}"#.utf8))
         assert(preAmp?.harnesses["amp"]?.modelCommand == cfg.harnesses["amp"]?.modelCommand && preAmp?.harnesses["amp"]?.validModelCommand != nil, "an old config.json gets amp's modelCommand backfilled")
         print("PROMPT MODEL CHECKS OK")
