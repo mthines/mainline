@@ -243,6 +243,8 @@ struct HookEditorSheet: View {
 
     private var advancedSummary: String {
         var parts = [draft.hookScope.trimmingCharacters(in: .whitespaces).isEmpty ? "All repos" : draft.hookScope, harnessLabel]
+        let model = draft.model.trimmingCharacters(in: .whitespaces)
+        if !model.isEmpty { parts.append(model) }
         if !isHook { parts.append(draft.checkout ? "checks out the branch" : "no checkout") }
         return parts.joined(separator: " · ")
     }
@@ -329,6 +331,7 @@ struct HookEditorSheet: View {
                         Text("\(harnessLabel) (unavailable)").tag(draft.harness)
                     }
                 }
+                modelField
                 if !isHook {
                     let others = store.config.enabledHarnesses.filter { $0.key != draft.harness }
                     if !others.isEmpty {
@@ -354,6 +357,34 @@ struct HookEditorSheet: View {
             .padding(.top, 8)
         } label: {
             summaryLabel("Advanced", advancedSummary)
+        }
+    }
+
+    // MARK: Model
+
+    /// Aliases the Claude CLI resolves to its newest model of that family. A full model ID can be typed instead.
+    private static let modelPresets = ["haiku", "sonnet", "opus"]
+
+    private var modelField: some View {
+        let trimmed = draft.model.trimmingCharacters(in: .whitespaces)
+        let supported = draft.harnessKeys.contains { store.config.harnesses[$0]?.validModelCommand != nil }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                TextField("Model", text: $draft.model, prompt: Text("Harness default"))
+                    .textFieldStyle(.roundedBorder)
+                Menu {
+                    Button("Harness default") { draft.model = "" }
+                    Divider()
+                    ForEach(Self.modelPresets, id: \.self) { preset in Button(preset) { draft.model = preset } }
+                } label: { Image(systemName: "chevron.down") }
+                    .menuStyle(.borderlessButton).fixedSize()
+            }
+            Text(!trimmed.isEmpty && !supported
+                 ? "None of this template's harnesses has a `modelCommand` in config.json, so the model is ignored."
+                 : "An alias (haiku, sonnet, opus) or a full model ID such as claude-sonnet-5-5. Empty uses the harness default.")
+                .font(.caption)
+                .foregroundStyle(!trimmed.isEmpty && !supported ? Color.orange : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

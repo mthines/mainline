@@ -189,7 +189,8 @@ extension PRManager {
             let prompt = try PromptEngine.renderBody(template, context: context)
             let summary = try PromptLauncher.run(
                 prompt: prompt, harnessKey: template.harness, checkout: false,   // never: parallel hooks would switch branches in one clone
-                pr: pr, context: context, config: config, terminal: settings.promptTerminal)
+                pr: pr, context: context, config: config, terminal: settings.promptTerminal,
+                model: template.model)
             TelemetryService.shared.recordTriageInteraction("run_hook")
             TelemetryService.shared.recordAgentRun(origin: "hook", subject: subject, result: "success")
             notifications.postHook(id: id, title: "Hook started: \(hook.name)", body: summary, url: pr.htmlUrl, cancellable: false)
@@ -213,7 +214,8 @@ extension PRManager {
             let prompt = try PromptEngine.renderBody(template, context: context)
             let summary = try PromptLauncher.run(
                 prompt: prompt, harnessKey: template.harness, checkout: false,   // an issue has no branch to check out
-                repo: issue.repoFullName, context: context, config: config, terminal: settings.promptTerminal)
+                repo: issue.repoFullName, context: context, config: config, terminal: settings.promptTerminal,
+                model: template.model)
             TelemetryService.shared.recordTriageInteraction("run_hook_issue")
             TelemetryService.shared.recordAgentRun(origin: "hook", subject: "issue", result: "success")
             notifications.postHook(id: id, title: "Hook started: \(hook.name)", body: summary, url: issue.url, cancellable: false)

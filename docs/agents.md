@@ -18,6 +18,7 @@ Mainline fills a template with the PR's facts and starts the session for you.
 - **Suggested first:** a template's `when:` line (for example `authored+ci-failing`) floats it to the top when the PR is in that state, marked with a star.
 - **Placeholders:** `{{pr.url}}`, `{{pr.number}}`, `{{pr.title}}`, `{{pr.repo}}`, `{{pr.owner}}`, `{{pr.branch}}`, `{{pr.base}}` and `{{pr.author}}`.
 - **Harnesses:** a template names the tool that runs it. Several can be listed, and ←/→ in the picker switches between them. Harness commands, repo paths and the checkout step live in `~/.config/mainline/config.json`.
+- **Model:** add `model: haiku` (or `sonnet`, `opus`, or a full model ID) to run one template on that model; templates without it use the harness's default. The value fills `{{model}}` in the harness's `modelCommand` in `config.json` (the default Claude harness ships with `claude --model {{model}} {{prompt}}`; older `config.json` files get it added automatically). A harness with no `modelCommand` ignores `model:`, and **Continue session** keeps the session's own model. Hooks use `model:` too.
 - **Stacks and sections:** run a prompt on a whole stack, or hover a section header and press `A` to run it on every PR in the group.
 - **Free text:** type something that matches no template and Mainline asks your default harness about that PR directly.
 

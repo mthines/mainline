@@ -239,7 +239,7 @@ final class PRManager: ObservableObject {
             let summary = try PromptLauncher.run(
                 prompt: prompt, harnessKey: template.harness, checkout: target.runsCheckout(template.checkout),
                 repo: target.repoFullName, context: context, config: config, terminal: settings.promptTerminal,
-                resumeSessionId: resumeSessionId)
+                resumeSessionId: resumeSessionId, model: template.model)
             TelemetryService.shared.recordTriageInteraction(
                 target.isIssue ? "run_prompt_template_issue"
                     : target.isStack ? "run_prompt_template_stack" : "run_prompt_template")
