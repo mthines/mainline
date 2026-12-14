@@ -65,6 +65,12 @@ struct PromptTemplate: Identifiable, Equatable {
     /// `max-runs: N` caps how many times this hook starts for one PR or issue, counted across launches.
     /// 0 = no cap (the 30-minute cooldown and the hourly cap still apply).
     var hookMaxRuns: Int = 0
+    /// `model: haiku` — the AI model this template runs on (whatever the harness's `modelCommand`
+    /// accepts: Claude takes an alias such as `haiku` / `sonnet` / `opus` or a full model ID, Amp a
+    /// `provider/name` such as `openai/gpt-6-astra`). Empty = the harness's own default. Ignored by a
+    /// harness that has no `modelCommand`. Harnesses name models differently, so the value can be per
+    /// harness: `claude=haiku, amp=openai/gpt-6-astra` (see `model(for:)`).
+    var model: String = ""
 
     var id: String { fileName }
 
@@ -74,11 +80,49 @@ struct PromptTemplate: Identifiable, Equatable {
         return ([harness] + extraHarnesses).filter { seen.insert($0).inserted }
     }
 
+    /// The model for harness `key` out of `model`, which is a comma-separated list: `name=value` entries
+    /// belong to harness `name`, a bare value is the fallback for every harness without its own entry.
+    /// `name=` only counts as a harness entry when `name` is `key` or one of this template's
+    /// `harnessKeys`; any other entry containing `=` is a bare value (split on the FIRST `=` only), so a
+    /// custom model ID with an `=` still resolves. A model ID cannot contain `,` (it separates entries).
+    /// Empty when nothing applies. Idempotent: a resolved single value resolves to itself.
+    func model(for key: String) -> String {
+        let known = harnessKeys + [key]
+        var fallback = ""
+        for entry in model.split(separator: ",") {
+            let entry = entry.trimmingCharacters(in: .whitespaces)
+            if let eq = entry.firstIndex(of: "=") {
+                let name = entry[..<eq].trimmingCharacters(in: .whitespaces)
+                if known.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+                    if name.caseInsensitiveCompare(key) == .orderedSame {
+                        return entry[entry.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+                    }
+                    continue
+                }
+            }
+            if fallback.isEmpty { fallback = entry }
+        }
+        return fallback
+    }
+
+    /// `spec` with harness `key`'s entry set to `value` (removed when `value` is empty); every other
+    /// entry, including a bare fallback, is kept. How the editor's presets add to a per-harness list.
+    static func modelSpec(_ spec: String, setting value: String, for key: String) -> String {
+        var entries = spec.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { entry in
+            guard let eq = entry.firstIndex(of: "=") else { return true }
+            return entry[..<eq].trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(key) != .orderedSame
+        }
+        let value = value.trimmingCharacters(in: .whitespaces)
+        if !value.isEmpty { entries.append("\(key)=\(value)") }
+        return entries.joined(separator: ", ")
+    }
+
     /// The template as it runs on `key`: that harness, its own prompt text if it has one,
     /// and no other harnesses.
     func resolved(for key: String) -> PromptTemplate {
         var copy = self
         copy.harness = key
+        copy.model = model(for: key)
         copy.body = harnessBodies[key] ?? body
         copy.extraHarnesses = []
         copy.harnessBodies = [:]
@@ -101,10 +145,21 @@ struct HarnessConfig: Codable, Equatable {
     /// Prompt picker (feature flag `session-reuse`); absent means this harness can't resume,
     /// so the picker never offers it for a PR whose recorded agent is this harness.
     var resumeCommand: String?
+    /// Runs the harness on a specific model instead of its default — same shape as `command`/`url`
+    /// (must contain `{{prompt}}`), plus `{{model}}` for the template's `model:`. Used only for a
+    /// template that sets a model; every other launch uses `command`/`url`. Absent means this
+    /// harness can't pick a model, so a template's `model:` is ignored on it.
+    var modelCommand: String?
 
     var isEnabled: Bool { enabled != false }
     var isWeb: Bool { url != nil }
     var canResumeSession: Bool { isEnabled && validResumeCommand != nil }
+    /// `modelCommand`, when it is set, non-blank, and carries both `{{prompt}}` and `{{model}}`.
+    var validModelCommand: String? {
+        guard let raw = modelCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              raw.contains(PromptEngine.promptToken), raw.contains(PromptEngine.modelToken) else { return nil }
+        return raw
+    }
     /// The string the `{{prompt}}` placeholder lives in.
     var target: String { url ?? command ?? "" }
     /// `resumeCommand`, when it is set, non-blank, and carries both `{{prompt}}` and
@@ -152,8 +207,8 @@ struct PromptConfig: Codable, Equatable {
         checkout = try c.decodeIfPresent(String.self, forKey: .checkout) ?? d.checkout
         repos = try c.decodeIfPresent([String: String].self, forKey: .repos) ?? [:]
         repoUrls = try c.decodeIfPresent([String: [String: String]].self, forKey: .repoUrls) ?? [:]
-        harnesses = Self.backfillingResumeCommand(
-            try c.decodeIfPresent([String: HarnessConfig].self, forKey: .harnesses) ?? d.harnesses, default: d)
+        harnesses = Self.backfillingModelCommand(Self.backfillingResumeCommand(
+            try c.decodeIfPresent([String: HarnessConfig].self, forKey: .harnesses) ?? d.harnesses, default: d), default: d)
         order = try c.decodeIfPresent([String].self, forKey: .order) ?? d.order
     }
 
@@ -185,18 +240,53 @@ struct PromptConfig: Codable, Equatable {
         return harnesses
     }
 
+    /// Default `command`s earlier versions wrote into `config.json`: they are still "the stock command",
+    /// so the backfill above still adds the model launch to a config that carries one.
+    private static let legacyDefaultCommands: [String: [String]] = ["amp": ["echo {{prompt}} | amp"]]
+
+    /// Same problem as `resumeCommand` above, for `modelCommand`: a `config.json` written before it
+    /// existed has a `claude` object with no such key, and the whole `harnesses` dict wins over the
+    /// default, so `model:` in a template would silently do nothing for anyone who had customized
+    /// Settings → Prompts. Backfills only an absent `modelCommand` on a known default harness whose
+    /// `command` is still the default's: a model launch runs `modelCommand` INSTEAD of `command`, so
+    /// adding the stock one to a customised `command` (e.g. `claude --dangerously-skip-permissions
+    /// {{prompt}}`) would launch a `model:` template without the user's flags. Such a harness keeps
+    /// no `modelCommand` until the user writes one. A real value or an explicit `""` (opt-out) is
+    /// never touched.
+    private static func backfillingModelCommand(_ harnesses: [String: HarnessConfig], default d: PromptConfig) -> [String: HarnessConfig] {
+        var harnesses = harnesses
+        for key in d.harnesses.keys {
+            let command = harnesses[key]?.command?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stock = [d.harnesses[key]?.command] + (legacyDefaultCommands[key] ?? []).map { Optional($0) }
+            guard harnesses[key]?.modelCommand == nil, let defaultModel = d.harnesses[key]?.modelCommand,
+                  stock.contains(where: { $0?.trimmingCharacters(in: .whitespacesAndNewlines) == command }) else { continue }
+            harnesses[key]?.modelCommand = defaultModel
+        }
+        return harnesses
+    }
+
     static let `default` = PromptConfig(
         checkout: "gh pr checkout {{pr.number}}",
         repos: [:],
         harnesses: [
             // Development: runs in your terminal, in the repo's local clone.
             "claude": HarnessConfig(label: "Claude", command: "claude {{prompt}}", url: nil,
-                                    resumeCommand: "claude --resume {{session}} {{prompt}}"),
+                                    resumeCommand: "claude --resume {{session}} {{prompt}}",
+                                    // `--model` takes an alias (haiku / sonnet / opus) or a full model ID.
+                                    modelCommand: "claude --model {{model}} {{prompt}}"),
             // Amp: piped stdin becomes the first message in Amp's interactive CLI; `threads
             // continue` resumes a thread's own conversation the same way. Best-effort default —
-            // it's a plain string here, fully editable if Amp's CLI changes.
-            "amp": HarnessConfig(label: "Amp", command: "echo {{prompt}} | amp", url: nil,
-                                 resumeCommand: "echo {{prompt}} | amp threads continue {{session}}"),
+            // it's a plain string here, fully editable if Amp's CLI changes. `printf '%s\n'` rather
+            // than `echo`: zsh's `echo` expands backslash escapes, so a `\n` or `\t` in the prompt
+            // would reach Amp as a newline or tab.
+            "amp": HarnessConfig(label: "Amp", command: "printf '%s\\n' {{prompt}} | amp", url: nil,
+                                 resumeCommand: "printf '%s\\n' {{prompt}} | amp threads continue {{session}}",
+                                 // `--mode` takes a smart/rush-style mode or a model as `provider/name`
+                                 // (`amp models` lists them), so one template can use GPT or Claude here.
+                                 //
+                                 // `printf '%s\n'` rather than `echo`: zsh's `echo` expands backslash
+                                 // escapes, so a `\n` or `\t` in the prompt would reach Amp as a newline/tab.
+                                 modelCommand: "printf '%s\\n' {{prompt}} | amp --mode {{model}}"),
             // Analysing telemetry and verifying previews: opens in the browser.
             "agent0": HarnessConfig(label: "Agent0", command: nil,
                                     url: "https://app.dash0.com/goto/agent0?auto_submit=true&initial_prompt={{prompt}}",
@@ -651,6 +741,9 @@ enum PromptEngine {
     /// like `{{pr.*}}` placeholders — present in `context.values` only while resolving a
     /// resume launch (`launch(…, resumeSessionId:)`), never while rendering a template body.
     static let sessionToken = "{{session}}"
+    /// Fills with a template's `model:` in a harness's `modelCommand`; like `{{session}}` it exists
+    /// only while a launch resolves, so a template body that uses it is an unknown placeholder.
+    static let modelToken = "{{model}}"
     /// Pseudo harness key the Run Prompt picker shows as "Continue session" when a PR has a
     /// recorded, resumable session. Never a real entry in `PromptConfig.harnesses`: resolving
     /// it (`continueSession(for:enabled:registry:config:)`) swaps it for the recorded agent's
@@ -708,7 +801,8 @@ enum PromptEngine {
             subject: PromptSubject.parse(meta["for"]),
             hookEnabled: !["false", "no", "0", "off"].contains((meta["enabled"] ?? "").lowercased()),
             hookSelf: ["true", "yes", "1", "on"].contains((meta["self"] ?? "").lowercased()),
-            hookMaxRuns: max(0, Int((meta["max-runs"] ?? "").trimmingCharacters(in: .whitespaces)) ?? 0)
+            hookMaxRuns: max(0, Int((meta["max-runs"] ?? "").trimmingCharacters(in: .whitespaces)) ?? 0),
+            model: meta["model"] ?? ""
         )
     }
 
@@ -751,7 +845,7 @@ enum PromptEngine {
         name: \(t.name)
         harness: \(t.harnessKeys.joined(separator: ", "))
         checkout: \(t.checkout ? "true" : "false")
-        \(t.subject == .prs ? "" : "for: \(t.subject.rawValue)\n")\(t.when.isEmpty ? "" : "when: \(t.when)\n")\(t.priority == 0 ? "" : "priority: \(t.priority)\n")\(t.on.isEmpty ? "" : "on: \(t.on)\n")\(t.hookScope.isEmpty ? "" : "scope: \(t.hookScope)\n")\(t.hookRole.isEmpty ? "" : "role: \(t.hookRole)\n")\(t.hookCheck.isEmpty ? "" : "check: \(t.hookCheck)\n")\(t.hookEnabled ? "" : "enabled: false\n")\(t.hookSelf ? "self: true\n" : "")\(t.hookMaxRuns > 0 ? "max-runs: \(t.hookMaxRuns)\n" : "")---
+        \(t.subject == .prs ? "" : "for: \(t.subject.rawValue)\n")\(t.when.isEmpty ? "" : "when: \(t.when)\n")\(t.priority == 0 ? "" : "priority: \(t.priority)\n")\(t.on.isEmpty ? "" : "on: \(t.on)\n")\(t.hookScope.isEmpty ? "" : "scope: \(t.hookScope)\n")\(t.hookRole.isEmpty ? "" : "role: \(t.hookRole)\n")\(t.hookCheck.isEmpty ? "" : "check: \(t.hookCheck)\n")\(t.hookEnabled ? "" : "enabled: false\n")\(t.hookSelf ? "self: true\n" : "")\(t.hookMaxRuns > 0 ? "max-runs: \(t.hookMaxRuns)\n" : "")\(t.model.isEmpty ? "" : "model: \(t.model)\n")---
         \(bodyBlock(t))
         """
     }
@@ -759,7 +853,7 @@ enum PromptEngine {
     // MARK: Patching an existing file
 
     /// The frontmatter keys Settings edits. Every other key and every `#` comment in a file is left alone.
-    static let ownedKeys = ["name", "harness", "checkout", "for", "when", "priority", "on", "scope", "role", "check", "enabled", "self", "max-runs"]
+    static let ownedKeys = ["name", "harness", "checkout", "for", "when", "priority", "on", "scope", "role", "check", "enabled", "self", "max-runs", "model"]
 
     /// Sets (`set`) or drops (`remove`) frontmatter keys in `text` line by line, so comments, blank lines,
     /// unknown keys and their order survive. A key already present keeps its line when the value is
@@ -805,6 +899,7 @@ enum PromptEngine {
         opt("priority", t.priority == 0 ? "" : String(t.priority))
         opt("enabled", t.hookEnabled ? "" : "false")
         opt("self", t.hookSelf ? "true" : ""); opt("max-runs", t.hookMaxRuns > 0 ? String(t.hookMaxRuns) : "")
+        opt("model", t.model.trimmingCharacters(in: .whitespaces))
         let headerPatched = patchFrontmatter(existing, set: set, remove: drop)
         // Replace everything after the closing `---` with the template's prompt.
         let lines = headerPatched.components(separatedBy: "\n")
@@ -875,6 +970,13 @@ enum PromptEngine {
             }
         }
         errors.append(contentsOf: PromptState.parse(template.when).unknown.map(PromptError.unknownStateToken))
+        // `launch` refuses a quoted placeholder in `modelCommand` only when a model applies; surface it
+        // here too, so the editor warns and a hook fails before its countdown, not after.
+        for key in template.harnessKeys where !template.model(for: key).isEmpty {
+            guard let harness = config.harnesses[key], harness.isEnabled, let modelCommand = harness.validModelCommand,
+                  let bad = quotedPlaceholders(in: modelCommand).first else { continue }
+            if !errors.contains(.placeholderInQuotes(bad)) { errors.append(.placeholderInQuotes(bad)) }
+        }
         if template.checkout, let bad = quotedPlaceholders(in: config.checkout).first {
             errors.append(.placeholderInQuotes(bad))
         }
@@ -997,7 +1099,7 @@ enum PromptEngine {
                       let close = command.range(of: "}}", range: i..<command.endIndex) {
                 let name = command[command.index(i, offsetBy: 2)..<close.lowerBound]
                     .trimmingCharacters(in: .whitespaces)
-                if name == "prompt" || PromptContext.placeholderNames.contains(name) { found.append(name) }
+                if name == "prompt" || name == "model" || PromptContext.placeholderNames.contains(name) { found.append(name) }
                 i = close.upperBound
                 continue
             }
@@ -1081,6 +1183,16 @@ enum PromptEngine {
         return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
+    /// The model a launch will actually run on: `model` trimmed, when it is set, the harness has a valid
+    /// `modelCommand`, and the launch is not resuming a session (a resumed conversation keeps its own
+    /// model). Nil means the harness runs on its default. One rule for the launch and the toast.
+    static func appliedModel(_ model: String?, harness: HarnessConfig?, resumeSessionId: String?) -> String? {
+        let model = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !model.isEmpty, let harness, harness.validModelCommand != nil else { return nil }
+        if resumeSessionId != nil, harness.validResumeCommand != nil { return nil }
+        return model
+    }
+
     /// Builds the launch for an already-rendered prompt.
     /// - Parameters:
     ///   - promptFile: where the launcher will write `prompt` so a CLI harness reads it
@@ -1090,31 +1202,38 @@ enum PromptEngine {
     ///     `harness.resumeCommand` with `{{session}}` filled in. A harness with no
     ///     `validResumeCommand` just runs fresh — the caller already decided whether to
     ///     offer resume at all (`PromptEngine.continueSession`), so this never errors here.
+    ///   - model: the template's `model:`; switches to `harness.modelCommand` when the harness has a
+    ///     valid one (see `appliedModel`), else it is ignored and the harness runs on its default.
     static func launch(prompt: String, harnessKey: String, config: PromptConfig,
                        context: PromptContext, checkout: Bool,
                        workingDirectory: String?, promptFile: String,
-                       resumeSessionId: String? = nil) throws -> PromptLaunch {
+                       resumeSessionId: String? = nil, model: String? = nil) throws -> PromptLaunch {
         if let error = validate(harnessKey: harnessKey, config: config).first { throw error }
         let harness = config.harnesses[harnessKey]!
 
         var context = context
-        let resumeTarget: String?
+        let variantTarget: String?
         if let resumeSessionId, let valid = harness.validResumeCommand {
             context.values["session"] = resumeSessionId
-            resumeTarget = valid
+            variantTarget = valid
+        } else if let model = appliedModel(model, harness: harness, resumeSessionId: resumeSessionId),
+                  let valid = harness.validModelCommand {
+            if let bad = quotedPlaceholders(in: valid).first { throw PromptError.placeholderInQuotes(bad) }
+            context.values["model"] = model
+            variantTarget = valid
         } else {
-            resumeTarget = nil
+            variantTarget = nil
         }
 
         if harness.isWeb {
-            let urlTemplate = resumeTarget ?? harness.url ?? ""
+            let urlTemplate = variantTarget ?? harness.url ?? ""
             let filled = try substitute(urlTemplate, context: context,
                                         prompt: percentEncode(prompt), transform: percentEncode)
             guard let url = URL(string: filled) else { throw PromptError.harnessHasNoTarget(harnessKey) }
             return .web(url)
         }
 
-        let command = try substitute(resumeTarget ?? harness.command ?? "", context: context,
+        let command = try substitute(variantTarget ?? harness.command ?? "", context: context,
                                      prompt: "\"$(cat \(shellQuote(promptFile)))\"", transform: shellQuote)
 
         var lines = ["#!/bin/zsh -il"]
@@ -1206,6 +1325,28 @@ enum PromptStarters {
     A harness without a section uses the shared prompt. A disabled harness drops out
     of the choices; the template still runs on the others.
 
+    Choosing the AI model
+    ---------------------
+    Add `model:` to run one template on a specific model; templates without it use the
+    harness's own default. Whatever you write is passed to the harness's `modelCommand`
+    (config.json), where it fills {{model}}. Claude takes an alias (haiku, sonnet, opus) or a
+    full model ID; Amp takes `provider/name` (run `amp models` to list them), so it can use
+    GPT as well as Claude:
+
+        model: haiku
+
+    Harnesses name models differently, so list one per harness when a template offers several.
+    A bare value is the fallback for harnesses without their own entry:
+
+        model: claude=haiku, amp=openai/gpt-6-astra
+
+    A model ID cannot contain a comma (it separates the entries). `name=` counts as a
+    harness entry only when `name` is one of the template's harnesses; any other `=` is
+    part of a bare model ID.
+
+    A harness with no `modelCommand` (Agent0) ignores `model:`, and so does "Continue
+    session", which keeps the session's own model. See config.json below.
+
     Suggesting templates by PR state
     --------------------------------
     Add `when:` to float a template to the top of the picker and the right-click menu
@@ -1273,6 +1414,13 @@ enum PromptStarters {
     "order" lists harness keys by priority (first = default: the one a free-typed
     prompt asks first). Set "enabled": false on a harness to hide it and refuse to
     run it. Settings → Prompts edits both with a toggle and up/down buttons.
+
+    "modelCommand" is the command used instead of `command` for a template that sets
+    `model:`. It must contain {{prompt}} and {{model}}, and, like {{pr.*}}, {{model}} must
+    not be quoted (Mainline quotes it safely):
+
+        "claude": { "label": "Claude", "command": "claude {{prompt}}",
+                    "modelCommand": "claude --model {{model}} {{prompt}}" }
 
     In a url, {{prompt}} is percent-encoded for you. In a command it expands to the
     prompt as a single shell argument.
@@ -1656,6 +1804,88 @@ enum PromptTemplateChecks {
         let optedOut = try? JSONDecoder().decode(PromptConfig.self, from: optedOutJSON)
         assert(optedOut?.harnesses["amp"]?.resumeCommand == "", "an explicit empty resumeCommand is never backfilled over")
         assert(optedOut?.harnesses["amp"]?.validResumeCommand == nil, "…so it still correctly refuses to offer Continue session")
+
+        // `modelCommand` has the same pre-existing-config trap: backfilled per key, never over a real value or an opt-out.
+        let preModelJSON = Data("""
+        {"harnesses":{"claude":{"label":"Claude","command":"claude {{prompt}}"},
+                      "amp":{"label":"Amp","command":"echo {{prompt}} | amp","modelCommand":""}}}
+        """.utf8)
+        let preModel = try? JSONDecoder().decode(PromptConfig.self, from: preModelJSON)
+        assert(preModel?.harnesses["claude"]?.modelCommand == cfg.harnesses["claude"]?.modelCommand
+               && preModel?.harnesses["claude"]?.validModelCommand != nil, "an old config.json gets claude's modelCommand backfilled")
+        assert(preModel?.harnesses["amp"]?.validModelCommand == nil, "an explicit empty modelCommand stays an opt-out")
+        let customClaude = try? JSONDecoder().decode(PromptConfig.self, from: Data(
+            #"{"harnesses":{"claude":{"label":"Claude","command":"claude --dangerously-skip-permissions {{prompt}}"}}}"#.utf8))
+        assert(customClaude?.harnesses["claude"]?.modelCommand == nil,
+               "a customised command is not backfilled with the stock modelCommand (it would drop the user's flags)")
+        assert(cfg.harnesses["agent0"]?.validModelCommand == nil, "a harness with no modelCommand cannot pick a model")
+
+        // Model: `model:` round-trips, launches through `modelCommand`, and is ignored where it cannot apply.
+        let modelTpl = PromptEngine.parse(fileName: "m.md", text: "---\nname: M\nharness: claude\nmodel: haiku\n---\nhi")
+        assert(modelTpl?.model == "haiku", "model: parses")
+        assert(modelTpl.flatMap { PromptEngine.parse(fileName: "m.md", text: PromptEngine.serialize($0)) }?.model == "haiku", "model survives serialize")
+        assert(PromptEngine.parse(fileName: "n.md", text: "---\nname: N\n---\nhi")?.model == "", "no model: = harness default")
+        let modelFile = "---\n# keep me\nname: M\nharness: claude\nmodel: haiku\nowner: me\n---\nhi"
+        var retargeted = modelTpl!; retargeted.model = "opus"
+        let patchedModel = PromptEngine.patch(existing: modelFile, with: retargeted)
+        assert(patchedModel.contains("model: opus") && patchedModel.contains("# keep me") && patchedModel.contains("owner: me"),
+               "patch rewrites model and keeps comments and unknown keys")
+        retargeted.model = "  "
+        assert(!PromptEngine.patch(existing: modelFile, with: retargeted).contains("model:"), "a blank model removes the key")
+        func claudeScript(model: String?, resume: String? = nil) -> String? {
+            if case .terminal(let script, _)? = try? PromptEngine.launch(
+                prompt: "p", harnessKey: "claude", config: cfg, context: ctx, checkout: false,
+                workingDirectory: nil, promptFile: "/tmp/p", resumeSessionId: resume, model: model) { return script }
+            return nil
+        }
+        assert(claudeScript(model: "haiku")?.contains("claude --model 'haiku' \"$(cat '/tmp/p')\"") == true, "model uses modelCommand, quoted")
+        assert(claudeScript(model: "x'; rm -rf ~")?.contains("--model 'x'\\''; rm -rf ~' ") == true, "a hostile model value is single-quoted")
+        assert(claudeScript(model: nil)?.contains("claude \"$(cat '/tmp/p')\"") == true && claudeScript(model: "  ")?.contains("--model") == false,
+               "no model runs the plain command")
+        assert(claudeScript(model: "haiku", resume: "S1")?.contains("--resume 'S1'") == true && claudeScript(model: "haiku", resume: "S1")?.contains("--model") == false,
+               "continuing a session keeps the session's own model")
+        assert(PromptEngine.appliedModel("opus", harness: cfg.harnesses["agent0"], resumeSessionId: nil) == nil, "a harness without modelCommand ignores model")
+        assert(PromptEngine.appliedModel(" opus ", harness: cfg.harnesses["claude"], resumeSessionId: nil) == "opus", "applied model is trimmed")
+        var badModel = cfg
+        badModel.harnesses["claude"]?.modelCommand = "claude --model \"{{model}}\" {{prompt}}"
+        assert((try? PromptEngine.launch(prompt: "p", harnessKey: "claude", config: badModel, context: ctx, checkout: false,
+                                         workingDirectory: nil, promptFile: "/tmp/p", model: "opus")) == nil, "a quoted {{model}} is refused")
+        assert(PromptEngine.validate(modelTpl!, config: badModel).contains(.placeholderInQuotes("model")),
+               "a quoted {{model}} in modelCommand is a validation error, not only a launch failure")
+        assert(!PromptEngine.blockingErrors(modelTpl!, config: badModel).isEmpty, "…and it blocks a run before a hook's countdown")
+        var noModelTpl = modelTpl!; noModelTpl.model = ""
+        assert(PromptEngine.validate(noModelTpl, config: badModel).isEmpty, "…but only when the template sets a model")
+        var modelInBody = modelTpl!; modelInBody.body = "use {{model}}"
+        assert(PromptEngine.validate(modelInBody, config: cfg).contains(.unknownPlaceholder("model")), "{{model}} is not a body placeholder")
+        // Per-harness models: `key=value` entries, a bare fallback, and the Amp launch.
+        var modelMulti = modelTpl!; modelMulti.extraHarnesses = ["amp", "agent0"]; modelMulti.model = "claude=haiku, amp=openai/gpt-6-astra"
+        assert(modelMulti.model(for: "claude") == "haiku" && modelMulti.model(for: "amp") == "openai/gpt-6-astra" && modelMulti.model(for: "agent0") == "",
+               "a per-harness model picks that harness's entry and nothing for the others")
+        modelMulti.model = "claude=haiku, opus"
+        assert(modelMulti.model(for: "claude") == "haiku" && modelMulti.model(for: "amp") == "opus", "a bare value is the fallback for harnesses without an entry")
+        assert(modelMulti.resolved(for: "amp").model == "opus" && modelMulti.resolved(for: "amp").resolved(for: "amp").model == "opus", "resolving picks the one value, idempotently")
+        modelMulti.model = "my=custom-id"
+        assert(modelMulti.model(for: "claude") == "my=custom-id" && modelMulti.model(for: "amp") == "my=custom-id", "a model ID with = is a bare value when its prefix is not a harness")
+        modelMulti.model = "claude=a=b"
+        assert(modelMulti.model(for: "claude") == "a=b" && modelMulti.resolved(for: "claude").model == "a=b"
+               && modelMulti.resolved(for: "claude").resolved(for: "claude").model == "a=b", "claude=a=b splits on the first = and survives a second resolve")
+        modelMulti.model = "claude=haiku, amp=x=y, agent0=z"
+        assert(modelMulti.model(for: "amp") == "x=y" && modelMulti.model(for: "claude") == "haiku", "a harness entry keeps everything after its first =")
+        assert(PromptTemplate.modelSpec("claude=haiku, amp=x", setting: "opus", for: "claude") == "amp=x, claude=opus", "a preset replaces only its own harness's entry")
+        assert(PromptTemplate.modelSpec("claude=haiku", setting: "", for: "claude") == "", "an empty preset removes the entry")
+        func ampScript(model: String?) -> String? {
+            if case .terminal(let script, _)? = try? PromptEngine.launch(
+                prompt: "p", harnessKey: "amp", config: cfg, context: ctx, checkout: false,
+                workingDirectory: nil, promptFile: "/tmp/p", model: model) { return script }
+            return nil
+        }
+        assert(ampScript(model: "openai/gpt-6-astra")?.contains("printf '%s\\n' \"$(cat '/tmp/p')\" | amp --mode 'openai/gpt-6-astra'") == true, "amp launches with --mode <provider/name>")
+        assert(ampScript(model: nil)?.contains("| amp\n") == true && ampScript(model: nil)?.contains("--mode") == false, "amp without a model runs the plain command")
+        assert(cfg.harnesses["amp"]?.command == "printf '%s\\n' {{prompt}} | amp" && cfg.harnesses["amp"]?.resumeCommand?.hasPrefix("printf") == true,
+               "amp's default commands pass the prompt through printf, which keeps backslashes, not echo")
+        let preAmp = try? JSONDecoder().decode(PromptConfig.self, from: Data(#"{"harnesses":{"amp":{"label":"Amp","command":"echo {{prompt}} | amp"}}}"#.utf8))
+        assert(preAmp?.harnesses["amp"]?.modelCommand == cfg.harnesses["amp"]?.modelCommand && preAmp?.harnesses["amp"]?.validModelCommand != nil, "an old config.json gets amp's modelCommand backfilled")
+        print("PROMPT MODEL CHECKS OK")
 
         // Rendering.
         let tpl = PromptTemplate(fileName: "x.md", name: "x", harness: "claude", checkout: false, body: "See {{ pr.url }} on {{pr.branch}}")

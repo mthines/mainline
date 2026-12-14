@@ -342,10 +342,10 @@ enum PromptLauncher {
     /// Runs `prompt` on `pr` with the harness. Returns a one-line summary for a toast.
     static func run(prompt: String, harnessKey: String, checkout: Bool, pr: PRSnapshot,
                     context: PromptContext? = nil, config: PromptConfig,
-                    terminal: PromptTerminal, resumeSessionId: String? = nil) throws -> String {
+                    terminal: PromptTerminal, resumeSessionId: String? = nil, model: String? = nil) throws -> String {
         try run(prompt: prompt, harnessKey: harnessKey, checkout: checkout, repo: pr.repoFullName,
                 context: context ?? PromptContext(pr: pr), config: config, terminal: terminal,
-                resumeSessionId: resumeSessionId)
+                resumeSessionId: resumeSessionId, model: model)
     }
 
     /// Runs `prompt` for something in `repo` (a PR or an issue): the repo picks the local clone
@@ -355,7 +355,7 @@ enum PromptLauncher {
     ///   launch that resolved "Continue session".
     static func run(prompt: String, harnessKey: String, checkout: Bool, repo: String,
                     context: PromptContext, config: PromptConfig,
-                    terminal: PromptTerminal, resumeSessionId: String? = nil) throws -> String {
+                    terminal: PromptTerminal, resumeSessionId: String? = nil, model: String? = nil) throws -> String {
         // Only the entry that WINS for this harness (most specific, non-blank) can break the launch.
         let winner = config.matchingRepoUrls(forRepo: repo).last {
             !($0.overrides[harnessKey]?.trimmingCharacters(in: .whitespaces) ?? "").isEmpty
@@ -384,12 +384,15 @@ enum PromptLauncher {
         let launch = try PromptEngine.launch(
             prompt: prompt, harnessKey: harnessKey, config: config, context: context,
             checkout: checkout, workingDirectory: localPath, promptFile: promptFile.path,
-            resumeSessionId: resumeSessionId)
+            resumeSessionId: resumeSessionId, model: model)
+        // Name the model only when the launch really used it, so a harness that ignores it never claims it.
+        let modelNote = PromptEngine.appliedModel(model, harness: harness, resumeSessionId: resumeSessionId)
+            .map { " (\($0))" } ?? ""
 
         switch launch {
         case .web(let url):
             guard NSWorkspace.shared.open(url) else { throw PromptLaunchError.couldNotOpen(label) }
-            return "Opened \(label)"
+            return "Opened \(label)\(modelNote)"
 
         case .terminal(let script, let text):
             try text.write(to: promptFile, atomically: true, encoding: .utf8)
@@ -398,7 +401,7 @@ enum PromptLauncher {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
             try open(scriptURL, in: terminal)
 
-            var summary = "Started \(label)"
+            var summary = "Started \(label)\(modelNote)"
             if let localPath { summary += " in \((localPath as NSString).abbreviatingWithTildeInPath)" }
             else if checkout { summary += " in ~ (no path for \(repo) in config.json — checkout skipped)" }
             return summary
