@@ -276,7 +276,10 @@ struct PromptConfig: Codable, Equatable {
                                  resumeCommand: "echo {{prompt}} | amp threads continue {{session}}",
                                  // `--mode` takes a smart/rush-style mode or a model as `provider/name`
                                  // (`amp models` lists them), so one template can use GPT or Claude here.
-                                 modelCommand: "echo {{prompt}} | amp --mode {{model}}"),
+                                 //
+                                 // `printf '%s\n'` rather than `echo`: zsh's `echo` expands backslash
+                                 // escapes, so a `\n` or `\t` in the prompt would reach Amp as a newline/tab.
+                                 modelCommand: "printf '%s\\n' {{prompt}} | amp --mode {{model}}"),
             // Analysing telemetry and verifying previews: opens in the browser.
             "agent0": HarnessConfig(label: "Agent0", command: nil,
                                     url: "https://app.dash0.com/goto/agent0?auto_submit=true&initial_prompt={{prompt}}",
@@ -1869,7 +1872,7 @@ enum PromptTemplateChecks {
                 workingDirectory: nil, promptFile: "/tmp/p", model: model) { return script }
             return nil
         }
-        assert(ampScript(model: "openai/gpt-6-astra")?.contains("echo \"$(cat '/tmp/p')\" | amp --mode 'openai/gpt-6-astra'") == true, "amp launches with --mode <provider/name>")
+        assert(ampScript(model: "openai/gpt-6-astra")?.contains("printf '%s\\n' \"$(cat '/tmp/p')\" | amp --mode 'openai/gpt-6-astra'") == true, "amp launches with --mode <provider/name>")
         assert(ampScript(model: nil)?.contains("| amp\n") == true && ampScript(model: nil)?.contains("--mode") == false, "amp without a model runs the plain command")
         let preAmp = try? JSONDecoder().decode(PromptConfig.self, from: Data(#"{"harnesses":{"amp":{"label":"Amp","command":"echo {{prompt}} | amp"}}}"#.utf8))
         assert(preAmp?.harnesses["amp"]?.modelCommand == cfg.harnesses["amp"]?.modelCommand && preAmp?.harnesses["amp"]?.validModelCommand != nil, "an old config.json gets amp's modelCommand backfilled")
