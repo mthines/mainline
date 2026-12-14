@@ -80,20 +80,27 @@ struct PromptTemplate: Identifiable, Equatable {
         return ([harness] + extraHarnesses).filter { seen.insert($0).inserted }
     }
 
-    /// The model for harness `key` out of `model`, which is a comma-separated list: `key=value` entries
-    /// belong to that harness, a bare value is the fallback for every harness without its own entry.
-    /// Empty when neither applies. Idempotent: a resolved single value resolves to itself.
+    /// The model for harness `key` out of `model`, which is a comma-separated list: `name=value` entries
+    /// belong to harness `name`, a bare value is the fallback for every harness without its own entry.
+    /// `name=` only counts as a harness entry when `name` is `key` or one of this template's
+    /// `harnessKeys`; any other entry containing `=` is a bare value (split on the FIRST `=` only), so a
+    /// custom model ID with an `=` still resolves. A model ID cannot contain `,` (it separates entries).
+    /// Empty when nothing applies. Idempotent: a resolved single value resolves to itself.
     func model(for key: String) -> String {
+        let known = harnessKeys + [key]
         var fallback = ""
         for entry in model.split(separator: ",") {
             let entry = entry.trimmingCharacters(in: .whitespaces)
             if let eq = entry.firstIndex(of: "=") {
                 let name = entry[..<eq].trimmingCharacters(in: .whitespaces)
-                let value = entry[entry.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-                if name.caseInsensitiveCompare(key) == .orderedSame { return value }
-            } else if fallback.isEmpty {
-                fallback = entry
+                if known.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+                    if name.caseInsensitiveCompare(key) == .orderedSame {
+                        return entry[entry.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+                    }
+                    continue
+                }
             }
+            if fallback.isEmpty { fallback = entry }
         }
         return fallback
     }
@@ -1323,6 +1330,10 @@ enum PromptStarters {
 
         model: claude=haiku, amp=openai/gpt-6-astra
 
+    A model ID cannot contain a comma (it separates the entries). `name=` counts as a
+    harness entry only when `name` is one of the template's harnesses; any other `=` is
+    part of a bare model ID.
+
     A harness with no `modelCommand` (Agent0) ignores `model:`, and so does "Continue
     session", which keeps the session's own model. See config.json below.
 
@@ -1837,12 +1848,19 @@ enum PromptTemplateChecks {
         var modelInBody = modelTpl!; modelInBody.body = "use {{model}}"
         assert(PromptEngine.validate(modelInBody, config: cfg).contains(.unknownPlaceholder("model")), "{{model}} is not a body placeholder")
         // Per-harness models: `key=value` entries, a bare fallback, and the Amp launch.
-        var modelMulti = modelTpl!; modelMulti.model = "claude=haiku, amp=openai/gpt-6-astra"
+        var modelMulti = modelTpl!; modelMulti.extraHarnesses = ["amp", "agent0"]; modelMulti.model = "claude=haiku, amp=openai/gpt-6-astra"
         assert(modelMulti.model(for: "claude") == "haiku" && modelMulti.model(for: "amp") == "openai/gpt-6-astra" && modelMulti.model(for: "agent0") == "",
                "a per-harness model picks that harness's entry and nothing for the others")
         modelMulti.model = "claude=haiku, opus"
         assert(modelMulti.model(for: "claude") == "haiku" && modelMulti.model(for: "amp") == "opus", "a bare value is the fallback for harnesses without an entry")
         assert(modelMulti.resolved(for: "amp").model == "opus" && modelMulti.resolved(for: "amp").resolved(for: "amp").model == "opus", "resolving picks the one value, idempotently")
+        modelMulti.model = "my=custom-id"
+        assert(modelMulti.model(for: "claude") == "my=custom-id" && modelMulti.model(for: "amp") == "my=custom-id", "a model ID with = is a bare value when its prefix is not a harness")
+        modelMulti.model = "claude=a=b"
+        assert(modelMulti.model(for: "claude") == "a=b" && modelMulti.resolved(for: "claude").model == "a=b"
+               && modelMulti.resolved(for: "claude").resolved(for: "claude").model == "a=b", "claude=a=b splits on the first = and survives a second resolve")
+        modelMulti.model = "claude=haiku, amp=x=y, agent0=z"
+        assert(modelMulti.model(for: "amp") == "x=y" && modelMulti.model(for: "claude") == "haiku", "a harness entry keeps everything after its first =")
         assert(PromptTemplate.modelSpec("claude=haiku, amp=x", setting: "opus", for: "claude") == "amp=x, claude=opus", "a preset replaces only its own harness's entry")
         assert(PromptTemplate.modelSpec("claude=haiku", setting: "", for: "claude") == "", "an empty preset removes the entry")
         func ampScript(model: String?) -> String? {
