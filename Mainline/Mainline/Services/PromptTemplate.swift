@@ -203,12 +203,18 @@ struct PromptConfig: Codable, Equatable {
     /// Same problem as `resumeCommand` above, for `modelCommand`: a `config.json` written before it
     /// existed has a `claude` object with no such key, and the whole `harnesses` dict wins over the
     /// default, so `model:` in a template would silently do nothing for anyone who had customized
-    /// Settings → Prompts. Backfills only an absent `modelCommand` on a known default harness; a
-    /// real value or an explicit `""` (opt-out) is never touched.
+    /// Settings → Prompts. Backfills only an absent `modelCommand` on a known default harness whose
+    /// `command` is still the default's: a model launch runs `modelCommand` INSTEAD of `command`, so
+    /// adding the stock one to a customised `command` (e.g. `claude --dangerously-skip-permissions
+    /// {{prompt}}`) would launch a `model:` template without the user's flags. Such a harness keeps
+    /// no `modelCommand` until the user writes one. A real value or an explicit `""` (opt-out) is
+    /// never touched.
     private static func backfillingModelCommand(_ harnesses: [String: HarnessConfig], default d: PromptConfig) -> [String: HarnessConfig] {
         var harnesses = harnesses
         for key in d.harnesses.keys {
-            guard harnesses[key]?.modelCommand == nil, let defaultModel = d.harnesses[key]?.modelCommand else { continue }
+            guard harnesses[key]?.modelCommand == nil, let defaultModel = d.harnesses[key]?.modelCommand,
+                  harnesses[key]?.command?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    == d.harnesses[key]?.command?.trimmingCharacters(in: .whitespacesAndNewlines) else { continue }
             harnesses[key]?.modelCommand = defaultModel
         }
         return harnesses
@@ -1738,6 +1744,10 @@ enum PromptTemplateChecks {
         assert(preModel?.harnesses["claude"]?.modelCommand == cfg.harnesses["claude"]?.modelCommand
                && preModel?.harnesses["claude"]?.validModelCommand != nil, "an old config.json gets claude's modelCommand backfilled")
         assert(preModel?.harnesses["amp"]?.validModelCommand == nil, "an explicit empty modelCommand stays an opt-out")
+        let customClaude = try? JSONDecoder().decode(PromptConfig.self, from: Data(
+            #"{"harnesses":{"claude":{"label":"Claude","command":"claude --dangerously-skip-permissions {{prompt}}"}}}"#.utf8))
+        assert(customClaude?.harnesses["claude"]?.modelCommand == nil,
+               "a customised command is not backfilled with the stock modelCommand (it would drop the user's flags)")
         assert(cfg.harnesses["agent0"]?.validModelCommand == nil, "a harness with no modelCommand cannot pick a model")
 
         // Model: `model:` round-trips, launches through `modelCommand`, and is ignored where it cannot apply.
