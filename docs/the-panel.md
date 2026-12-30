@@ -6,7 +6,7 @@ This page explains the tabs, the groups, and the menu bar badge.
 
 ## Tabs
 
-The panel has three tabs.
+The panel has four tabs, plus Issues when there are issues to follow.
 Mainline remembers the last tab you used.
 
 | Tab          | Shows                                                            |
@@ -14,6 +14,7 @@ Mainline remembers the last tab you used.
 | **Inbox**    | A merged view of both queries, filed by role and de-noised.     |
 | **For me**   | PRs that request your review or are assigned to you.            |
 | **Created**  | PRs you opened.                                                 |
+| **Analytics** (chart icon) | Merge and open-PR charts. See [Analytics tab](#analytics-tab). |
 
 The **Inbox** is the primary tab.
 It takes the union of the For me and Created queries, removes duplicates, then applies the mute rules from [Filtering the Inbox](./filtering.md).
@@ -114,3 +115,13 @@ read the list.
 ## Issues tab
 
 The Issues tab appears once a repo is set to All issues or any issue is loaded. Sections: Needs you, Assigned, Waiting on reporter, and a collapsed Muted group. The Inbox can also show new issues (setting "Show new issues in Inbox").
+
+## Analytics tab
+
+The chart icon opens three charts:
+
+- **Merged per week** over the last 13 weeks. The current, partial week is lighter.
+- **Merged this week vs last week**: running totals per weekday.
+- **Open PRs at end of day** over the last 30 days.
+
+**Mine** (the default) counts PRs you authored; **Everyone** counts every PR in the selected scope chip, or in every org you track when the chip is All. Weeks and days follow your Mac's region and time zone. The numbers are GitHub search counts, loaded when you open the tab and kept for 10 minutes; the reload button fetches them again. The menu-bar badge ignores this tab and counts all your PRs.

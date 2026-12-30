@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         KeychainHelper.runCacheSelfChecks()
         PollCarryForwardChecks.run()
         StackEngineChecks.run()
+        PRAnalyticsChecks.run()
         PanelBackdropChecks.run()
         RateLimitChecks.run()
         PollPacingChecks.run()

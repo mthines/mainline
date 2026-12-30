@@ -612,7 +612,7 @@ struct MenuBarView: View {
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(badgeTint(for: badge))
                 .font(.caption)
-            Text(settings.prStateFilter == .open || settings.selectedTab == .issues
+            Text(settings.prStateFilter == .open || settings.selectedTab == .issues || settings.selectedTab == .analytics
                  ? manager.badgeExplanation
                  : "\(manager.finishedViewPRs.count) \(settings.prStateFilter.label.lowercased()) PRs")
                 .font(.caption)
@@ -650,7 +650,15 @@ struct MenuBarView: View {
             }
         )) {
             ForEach(visibleTabs) { tab in
-                Text(tabLabel(for: tab)).tag(tab)
+                if tab == .analytics {
+                    // An icon keeps five segments inside the 400 pt panel.
+                    Image(systemName: "chart.bar.xaxis")
+                        .accessibilityLabel(tab.title)
+                        .help(tab.title)
+                        .tag(tab)
+                } else {
+                    Text(tabLabel(for: tab)).tag(tab)
+                }
             }
         }
         .pickerStyle(.segmented)
@@ -683,6 +691,7 @@ struct MenuBarView: View {
         case .forMe:   return forMeCount > 0   ? "For me (\(forMeCount))"     : tab.title
         case .created: return createdCount > 0 ? "Created (\(createdCount))" : tab.title
         case .inbox:   return inboxCount > 0   ? "Inbox (\(inboxCount))"      : tab.title
+        case .analytics: return tab.title
         }
     }
 
@@ -727,7 +736,7 @@ struct MenuBarView: View {
                 }
             }
             // Issues have no PR states or drafts, so the menu would do nothing there.
-            if settings.selectedTab != .issues { stateChip }
+            if settings.selectedTab != .issues && settings.selectedTab != .analytics { stateChip }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -929,7 +938,7 @@ struct MenuBarView: View {
         // While searching, always render the deck (with a query it shows its own
         // "No matching PRs" state) so a valid match isn't hidden by the tab-level
         // empty short-circuit.
-        let isEmpty = !manager.hasToken || (settings.selectedTab == .issues
+        let isEmpty = !manager.hasToken || settings.selectedTab != .analytics && (settings.selectedTab == .issues
             ? manager.issueStore.issues.isEmpty
             : (!manager.searchActive && settings.prStateFilter == .open && (
                 settings.selectedTab == .inbox
@@ -961,6 +970,8 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 0) {
             if settings.selectedTab == .issues {
                 IssuesView(manager: manager, settings: settings)
+            } else if settings.selectedTab == .analytics {
+                AnalyticsView(manager: manager)
             } else {
             // The keyboard-navigable triage deck, grouped into collapsible
             // actionability sections, scoped to the selected tab. Its
@@ -1048,6 +1059,7 @@ struct MenuBarView: View {
         case .created: return "No PRs created"
         case .inbox:   return "Inbox clear"
         case .issues:  return "No issues to follow"
+        case .analytics: return "No analytics"
         }
     }
 

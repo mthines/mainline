@@ -500,6 +500,7 @@ final class PRManager: ObservableObject {
     let keyFocus = KeyFocusStore()
     /// GitHub issues: fetch, baseline, unread. One instance serves the Issues tab and the Inbox group.
     let issueStore:     IssueStore
+    let analyticsStore = AnalyticsStore()
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -999,6 +1000,11 @@ final class PRManager: ObservableObject {
             }
             return counts
         }
+        // Analytics has no PR list of its own: offer every org you track.
+        if settings.selectedTab == .analytics {
+            for pr in prs where !pr.org.isEmpty { counts[.org(pr.org), default: 0] += 1 }
+            return counts
+        }
         for pr in scopeSelectorBasePRs where !pr.org.isEmpty {
             counts[.org(pr.org), default: 0] += 1
         }
@@ -1083,7 +1089,13 @@ final class PRManager: ObservableObject {
     /// sub-filter) so the badge equals what the panel shows. When OFF, it is the
     /// full `prs` list (global, ignoring tab/scope/drafts).
     private var badgeBasePRs: [PRSnapshot] {
-        settings.menuBarScopeFollowsSelection ? currentViewPRs : prs
+        badgeFollowsView ? currentViewPRs : prs
+    }
+
+    /// "Follow current view", except on Analytics: it lists no PRs, so following it would
+    /// zero the badge while the charts are open.
+    private var badgeFollowsView: Bool {
+        settings.menuBarScopeFollowsSelection && settings.selectedTab != .analytics
     }
 
     /// PRs that need YOUR time — the role-aware "needs attention" concept. Uses the
@@ -1111,7 +1123,7 @@ final class PRManager: ObservableObject {
     /// Whether the badge covers issues: always when global, else only on the tabs that show them.
     private var issueViewsIncluded: Bool {
         let tab = settings.selectedTab
-        return !settings.menuBarScopeFollowsSelection || tab == .inbox || tab == .issues
+        return !badgeFollowsView || tab == .inbox || tab == .issues
     }
 
     /// Issues that need the viewer's time: assigned, mentioned, replied-on, plus new
@@ -1131,7 +1143,7 @@ final class PRManager: ObservableObject {
     /// The issues the badge counts: the scope-chip selection when the badge follows the
     /// current view (like the PR counts), otherwise every active issue.
     private var badgeIssues: [IssueSnapshot] {
-        settings.menuBarScopeFollowsSelection ? visibleIssues : issueStore.active
+        badgeFollowsView ? visibleIssues : issueStore.active
     }
 
     // MARK: - Issues in view (archive + scope chip)
@@ -1188,7 +1200,7 @@ final class PRManager: ObservableObject {
     /// the deck's grouping: Inbox keys by role + group (`inbox:<role>:<group>`),
     /// the other tabs by group alone, and a pinned PR by the Pinned subsection.
     private func inExpandedSection(_ pr: PRSnapshot, _ stacks: StackEngine.Index) -> Bool {
-        guard settings.menuBarSkipsCollapsed, settings.menuBarScopeFollowsSelection else { return true }
+        guard settings.menuBarSkipsCollapsed, badgeFollowsView else { return true }
         let myLogin = settings.githubUsername
         let placement = settings.committedPRPlacement
         // The deck files a stack under its BOTTOM PR's group and pins it as a unit,
@@ -1275,7 +1287,7 @@ final class PRManager: ObservableObject {
 
         var parts = ["\(count) \(noun)"]
 
-        if settings.menuBarScopeFollowsSelection {
+        if badgeFollowsView {
             // Follow current view: annotate with the tab and (if any) the scope.
             parts.append(settings.selectedTab.title)
             if let scope = scopeStore.selectedScope {

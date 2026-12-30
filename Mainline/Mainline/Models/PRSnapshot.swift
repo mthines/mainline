@@ -52,6 +52,7 @@ enum ReviewTab: String, Codable, Equatable, CaseIterable, Identifiable {
     case forMe    // review-requested / assigned to me
     case created  // authored by me
     case issues   // GitHub issues (not PRs); shown only when there is something to follow
+    case analytics // merge and open-PR charts from search counts (`AnalyticsStore`); no PR list
 
     var id: String { rawValue }
 
@@ -61,6 +62,7 @@ enum ReviewTab: String, Codable, Equatable, CaseIterable, Identifiable {
         case .created: return "Created"
         case .inbox:   return "Inbox"
         case .issues:  return "Issues"
+        case .analytics: return "Analytics"
         }
     }
 
@@ -76,6 +78,7 @@ enum ReviewTab: String, Codable, Equatable, CaseIterable, Identifiable {
         case .forMe:            return "reviewer"
         case .created, .inbox:  return "author"
         case .issues:           return "issues"
+        case .analytics:        return "analytics"
         }
     }
 }
