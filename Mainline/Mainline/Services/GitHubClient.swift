@@ -625,26 +625,35 @@ final class GitHubClient {
     }
 
     /// The `issueCount` of each search, in order — the Analytics tab's only data source.
-    /// Searches go out as aliased fields, `countsPerRequest` per request: one request with
-    /// ~90 of them timed out with a 502.
+    /// Searches go out as aliased fields, `countsPerRequest` per request (one request with
+    /// ~90 of them timed out with a 502), and the requests run concurrently.
     func searchCounts(_ queries: [String], token: String) async throws -> [Int] {
-        var counts: [Int] = []
-        for chunk in Self.chunked(queries, size: Self.countsPerRequest) {
-            let aliases = chunk.indices.map { "q\($0)" }
-            let document = "query(\(aliases.map { "$\($0): String!" }.joined(separator: ", "))) {\n  rateLimit { cost }\n"
-                + aliases.map { "  \($0): search(type: ISSUE, query: $\($0), first: 0) { issueCount }\n" }.joined()
-                + "}"
-            let data = try await postGraphQL(document, variables: Dictionary(uniqueKeysWithValues: zip(aliases, chunk)), token: token)
-            let decoded = try decodeGraphQL(GraphQLCountsResponse.self, from: data)
-            if decoded.errors?.containsForbidden == true { throw GitHubAPIError.unauthorized }
-            for alias in aliases {
-                guard let count = decoded.data?[alias]??.issueCount else {
-                    throw GitHubAPIError.actionFailed(decoded.errors?.first?.message ?? "GitHub returned no count.")
-                }
-                counts.append(count)
+        let chunks = Self.chunked(queries, size: Self.countsPerRequest)
+        let results = try await withThrowingTaskGroup(of: (Int, [Int]).self) { group in
+            for (index, chunk) in chunks.enumerated() {
+                group.addTask { (index, try await self.searchCountsRequest(chunk, token: token)) }
             }
+            var byChunk: [Int: [Int]] = [:]
+            for try await (index, counts) in group { byChunk[index] = counts }
+            return byChunk
         }
-        return counts
+        return chunks.indices.flatMap { results[$0] ?? [] }
+    }
+
+    private func searchCountsRequest(_ chunk: [String], token: String) async throws -> [Int] {
+        let aliases = chunk.indices.map { "q\($0)" }
+        let document = "query(\(aliases.map { "$\($0): String!" }.joined(separator: ", "))) {\n  rateLimit { cost }\n"
+            + aliases.map { "  \($0): search(type: ISSUE, query: $\($0), first: 0) { issueCount }\n" }.joined()
+            + "}"
+        let data = try await postGraphQL(document, variables: Dictionary(uniqueKeysWithValues: zip(aliases, chunk)), token: token)
+        let decoded = try decodeGraphQL(GraphQLCountsResponse.self, from: data)
+        if decoded.errors?.containsForbidden == true { throw GitHubAPIError.unauthorized }
+        return try aliases.map { alias in
+            guard let count = decoded.data?[alias]??.issueCount else {
+                throw GitHubAPIError.actionFailed(decoded.errors?.first?.message ?? "GitHub returned no count.")
+            }
+            return count
+        }
     }
 
     private static let countsPerRequest = 20

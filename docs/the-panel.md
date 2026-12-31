@@ -124,4 +124,4 @@ The chart icon opens three charts:
 - **Merged this week vs last week**: running totals per weekday.
 - **Open PRs at end of day** over the last 30 days.
 
-**Mine** (the default) counts PRs you authored; **Everyone** counts every PR in the selected scope chip, or in every org you track when the chip is All. Weeks and days follow your Mac's region and time zone. The numbers are GitHub search counts, loaded when you open the tab and kept for 10 minutes; the reload button fetches them again. The menu-bar badge ignores this tab and counts all your PRs.
+**Mine** (the default) counts PRs you authored; **Everyone** counts every PR in the selected scope chip, or in every org you track when the chip is All. Weeks and days follow your Mac's region and time zone. The numbers are GitHub search counts, loaded when you open the tab. Counts for finished days and weeks never change, so Mainline keeps them on disk and afterwards fetches only today and this week; those are reused for 10 minutes, and the reload button fetches them again. Each chart appears as soon as its own numbers arrive. The menu-bar badge ignores this tab and counts all your PRs.

@@ -15,15 +15,25 @@ enum AnalyticsAudience: String, CaseIterable, Identifiable {
     }
 }
 
-/// Pure date windows, GitHub search strings and series for the Analytics tab.
+/// Pure date windows, GitHub search strings, cache rules and series for the Analytics tab.
 ///
 /// Every number is a search `issueCount`, so nothing pages through PRs. Day and week
 /// boundaries follow the passed calendar (the user's locale: week start and time zone),
 /// and every search date carries that zone's offset so GitHub cuts days where the user does.
+/// Each plotted value is a `Slot`; a slot whose period ended before it was fetched never
+/// changes again, which is what lets `AnalyticsStore` keep it on disk.
 enum PRAnalytics {
 
     static let weekCount = 13      // ≈ 3 months
     static let openDayCount = 30
+
+    /// How long after a period ends its count may still move: search indexes a merge
+    /// or close a little after it happens.
+    static let settleDelay: TimeInterval = 15 * 60
+    /// How long a count for a period still in progress is reused.
+    static let maxAge: TimeInterval = 10 * 60
+    /// Cached counts for periods that ended longer ago than this are dropped.
+    static let cacheHorizon: TimeInterval = 120 * 24 * 3600
 
     struct Point: Identifiable, Equatable {
         let date: Date
@@ -37,21 +47,45 @@ enum PRAnalytics {
         var weeks: [DateInterval]
         /// Every day of last week and this week, up to and including today.
         var mergeDays: [DateInterval]
-        /// The 7 days of last week, then the 7 days of this week (future days included).
         var lastWeekStart: Date
         var thisWeekStart: Date
         /// `openDayCount` days ending today.
         var openDays: [DateInterval]
     }
 
-    struct Report: Equatable {
-        var weekly: [Point]
+    enum Chart: CaseIterable {
+        case weekly, weekOverWeek, open
+    }
+
+    /// One plotted value: the sum of `queries`' counts for the period ending at `end`.
+    struct Slot: Equatable {
+        /// Stable across fetches: the search itself, or for an open-PR day its still-open
+        /// search. Never the per-query counts, which shift between the two open searches
+        /// as PRs close while their sum stays fixed.
+        let key: String
+        let queries: [String]
+        let end: Date
+        let chart: Chart
+    }
+
+    struct CachedValue: Codable, Equatable {
+        let value: Int
+        let end: Date
+        let fetchedAt: Date
+    }
+
+    struct WeekOverWeek: Equatable {
         var weekdayLabels: [String]
         /// Running total of merges per weekday. `thisWeek` stops at today.
-        var lastWeekCumulative: [Int]
-        var thisWeekCumulative: [Int]
-        var openPerDay: [Point]
-        var fetchedAt: Date
+        var lastWeek: [Int]
+        var thisWeek: [Int]
+    }
+
+    /// Each chart is nil until every one of its values is known, so it draws whole.
+    struct Report: Equatable {
+        var weekly: [Point]?
+        var weekOverWeek: WeekOverWeek?
+        var openPerDay: [Point]?
     }
 
     // MARK: - Scope
@@ -124,37 +158,57 @@ enum PRAnalytics {
                 "is:pr \(base) created:<=\(t) closed:>\(t)")
     }
 
-    /// Every search a report needs, in the order `report(...)` reads the counts back.
-    static func queries(base: String, windows w: Windows, calendar: Calendar) -> [String] {
-        w.weeks.map { mergedQuery(base: base, in: $0, calendar: calendar) }
-            + w.mergeDays.map { mergedQuery(base: base, in: $0, calendar: calendar) }
-            + w.openDays.flatMap { day -> [String] in
+    /// Every value a report needs, grouped by chart in display order.
+    static func slots(base: String, windows w: Windows, calendar: Calendar) -> [Slot] {
+        func merged(_ interval: DateInterval, _ chart: Chart) -> Slot {
+            let q = mergedQuery(base: base, in: interval, calendar: calendar)
+            return Slot(key: q, queries: [q], end: interval.end, chart: chart)
+        }
+        return w.weeks.map { merged($0, .weekly) }
+            + w.mergeDays.map { merged($0, .weekOverWeek) }
+            + w.openDays.map { day in
                 let q = openQueries(base: base, day: day, calendar: calendar)
-                return [q.stillOpen, q.closedLater]
+                return Slot(key: "open " + q.stillOpen, queries: [q.stillOpen, q.closedLater], end: day.end, chart: .open)
             }
+    }
+
+    // MARK: - Cache rules
+
+    /// A value fetched after its period settled can be kept forever.
+    static func isFinal(_ cached: CachedValue) -> Bool {
+        cached.fetchedAt >= cached.end.addingTimeInterval(settleDelay)
+    }
+
+    static func isUsable(_ cached: CachedValue, now: Date) -> Bool {
+        isFinal(cached) || now.timeIntervalSince(cached.fetchedAt) < maxAge
+    }
+
+    /// What goes to disk: final values inside the horizon. The rest is cheap to refetch.
+    static func persistable(_ cache: [String: CachedValue], now: Date) -> [String: CachedValue] {
+        cache.filter { isFinal($0.value) && now.timeIntervalSince($0.value.end) < cacheHorizon }
     }
 
     // MARK: - Series
 
-    static func report(counts: [Int], windows w: Windows, calendar: Calendar, fetchedAt: Date) -> Report? {
-        guard counts.count == w.weeks.count + w.mergeDays.count + 2 * w.openDays.count else { return nil }
-        var rest = counts[...]
-        func take(_ n: Int) -> [Int] { defer { rest = rest.dropFirst(n) }; return Array(rest.prefix(n)) }
-
-        let weekly = zip(w.weeks, take(w.weeks.count)).map { Point(date: $0.start, value: $1) }
-
-        let perDay = take(w.mergeDays.count)
-        let lastWeek = Array(perDay.prefix(7))
-        let thisWeek = Array(perDay.dropFirst(7))
-
-        let open = take(2 * w.openDays.count)
-        let openPerDay = w.openDays.enumerated().map { i, day in
-            Point(date: day.start, value: open[2 * i] + open[2 * i + 1])
+    static func report(values: [String: Int], slots: [Slot], windows w: Windows, calendar: Calendar) -> Report {
+        func series(_ chart: Chart) -> [Int]? {
+            let wanted = slots.filter { $0.chart == chart }
+            let found = wanted.compactMap { values[$0.key] }
+            return found.count == wanted.count ? found : nil
         }
-
-        return Report(weekly: weekly, weekdayLabels: weekdayLabels(calendar: calendar),
-                      lastWeekCumulative: cumulative(lastWeek), thisWeekCumulative: cumulative(thisWeek),
-                      openPerDay: openPerDay, fetchedAt: fetchedAt)
+        var report = Report()
+        if let weekly = series(.weekly), weekly.count == w.weeks.count {
+            report.weekly = zip(w.weeks, weekly).map { Point(date: $0.start, value: $1) }
+        }
+        if let perDay = series(.weekOverWeek) {
+            report.weekOverWeek = WeekOverWeek(weekdayLabels: weekdayLabels(calendar: calendar),
+                                               lastWeek: cumulative(Array(perDay.prefix(7))),
+                                               thisWeek: cumulative(Array(perDay.dropFirst(7))))
+        }
+        if let open = series(.open), open.count == w.openDays.count {
+            report.openPerDay = zip(w.openDays, open).map { Point(date: $0.start, value: $1) }
+        }
+        return report
     }
 
     static func cumulative(_ counts: [Int]) -> [Int] {
@@ -210,19 +264,41 @@ enum PRAnalyticsChecks {
         assert(PRAnalytics.baseQualifier(audience: .everyone, scope: nil, knownOrgs: []) == nil,
                "everyone with nowhere to look")
 
-        let queries = PRAnalytics.queries(base: "org:a", windows: w, calendar: cal)
-        assert(queries.count == 13 + 10 + 60, "one search per week, per merge day, two per open day")
+        let slots = PRAnalytics.slots(base: "org:a", windows: w, calendar: cal)
+        assert(slots.count == 13 + 10 + 30 && slots.flatMap(\.queries).count == 13 + 10 + 60,
+               "one value per week, per merge day and per open day; two searches per open day")
+        assert(Set(slots.map(\.key)).count == slots.count, "slot keys are unique")
+        assert(slots.last!.queries == [open.stillOpen, open.closedLater] && slots.last!.end == day.end, "open slot")
+
         // Distinct values per slot, so a misplaced slice shows up as a wrong number.
-        let counts = (0..<13).map { 100 + $0 }
-            + [1, 2, 0, 3, 0, 0, 4,   5, 0, 6]
-            + (0..<30).flatMap { [1000 + $0, 10] }
-        let r = PRAnalytics.report(counts: counts, windows: w, calendar: cal, fetchedAt: now)!
-        assert(r.weekly.map(\.value) == Array(100...112) && r.weekly.last!.date == w.thisWeekStart, "weekly, oldest first")
-        assert(r.lastWeekCumulative == [1, 3, 3, 6, 6, 6, 10], "last week running total, all 7 days")
-        assert(r.thisWeekCumulative == [5, 5, 11], "this week running total stops at today")
-        assert(r.openPerDay.first!.value == 1010 && r.openPerDay.last!.value == 1039, "open = still open + closed later")
-        assert(r.weekdayLabels == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], "weekdays from Monday")
-        assert(PRAnalytics.report(counts: [1], windows: w, calendar: cal, fetchedAt: now) == nil, "wrong count count")
+        let numbers = (0..<13).map { 100 + $0 } + [1, 2, 0, 3, 0, 0, 4,   5, 0, 6] + (0..<30).map { 1000 + $0 }
+        let all = Dictionary(uniqueKeysWithValues: zip(slots.map(\.key), numbers))
+        let r = PRAnalytics.report(values: all, slots: slots, windows: w, calendar: cal)
+        assert(r.weekly?.map(\.value) == Array(100...112) && r.weekly?.last?.date == w.thisWeekStart, "weekly, oldest first")
+        assert(r.weekOverWeek?.lastWeek == [1, 3, 3, 6, 6, 6, 10], "last week running total, all 7 days")
+        assert(r.weekOverWeek?.thisWeek == [5, 5, 11], "this week running total stops at today")
+        assert(r.weekOverWeek?.weekdayLabels == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], "weekdays from Monday")
+        assert(r.openPerDay?.first?.value == 1000 && r.openPerDay?.last?.value == 1029, "open per day, oldest first")
+
+        var partial = all
+        partial[slots.last!.key] = nil
+        let p = PRAnalytics.report(values: partial, slots: slots, windows: w, calendar: cal)
+        assert(p.openPerDay == nil && p.weekly == r.weekly && p.weekOverWeek == r.weekOverWeek,
+               "a chart missing one value waits; the others draw")
+
+        let end = day.end
+        let early = PRAnalytics.CachedValue(value: 1, end: end, fetchedAt: end.addingTimeInterval(60))
+        let settled = PRAnalytics.CachedValue(value: 1, end: end, fetchedAt: end.addingTimeInterval(PRAnalytics.settleDelay))
+        assert(!PRAnalytics.isFinal(early) && PRAnalytics.isFinal(settled), "final only once the index settled")
+        let later = end.addingTimeInterval(3600)
+        assert(!PRAnalytics.isUsable(early, now: later) && PRAnalytics.isUsable(settled, now: later.addingTimeInterval(1e7)),
+               "a stale unsettled value is refetched, a final one is kept")
+        let inProgress = PRAnalytics.CachedValue(value: 1, end: end, fetchedAt: now)
+        assert(PRAnalytics.isUsable(inProgress, now: now.addingTimeInterval(PRAnalytics.maxAge - 1))
+               && !PRAnalytics.isUsable(inProgress, now: now.addingTimeInterval(PRAnalytics.maxAge)), "in-progress max age")
+        let old = PRAnalytics.CachedValue(value: 1, end: end.addingTimeInterval(-PRAnalytics.cacheHorizon - 1), fetchedAt: end)
+        let kept = PRAnalytics.persistable(["early": early, "settled": settled, "old": old], now: later)
+        assert(Set(kept.keys) == ["settled"], "only final values inside the horizon are saved")
 
         var sunday = cal
         sunday.firstWeekday = 1
