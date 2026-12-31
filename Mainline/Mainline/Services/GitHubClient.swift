@@ -145,6 +145,13 @@ private struct GraphQLNodeStatesResponse: Decodable {
     let errors: [GraphQLError]?
 }
 
+private struct GraphQLCountsResponse: Decodable {
+    /// Keyed by alias; `rateLimit` decodes here too, with no `issueCount`.
+    struct Count: Decodable { let issueCount: Int? }
+    let data: [String: Count?]?
+    let errors: [GraphQLError]?
+}
+
 private struct GraphQLNodeBodiesResponse: Decodable {
     struct Body: Decodable { let nodes: [Node?] }
     struct Node: Decodable {
@@ -617,6 +624,40 @@ final class GitHubClient {
         return bodies
     }
 
+    /// The `issueCount` of each search, in order — the Analytics tab's only data source.
+    /// Searches go out as aliased fields, `countsPerRequest` per request (one request with
+    /// ~90 of them timed out with a 502), and the requests run concurrently.
+    func searchCounts(_ queries: [String], token: String) async throws -> [Int] {
+        let chunks = Self.chunked(queries, size: Self.countsPerRequest)
+        let results = try await withThrowingTaskGroup(of: (Int, [Int]).self) { group in
+            for (index, chunk) in chunks.enumerated() {
+                group.addTask { (index, try await self.searchCountsRequest(chunk, token: token)) }
+            }
+            var byChunk: [Int: [Int]] = [:]
+            for try await (index, counts) in group { byChunk[index] = counts }
+            return byChunk
+        }
+        return chunks.indices.flatMap { results[$0] ?? [] }
+    }
+
+    private func searchCountsRequest(_ chunk: [String], token: String) async throws -> [Int] {
+        let aliases = chunk.indices.map { "q\($0)" }
+        let document = "query(\(aliases.map { "$\($0): String!" }.joined(separator: ", "))) {\n  rateLimit { cost }\n"
+            + aliases.map { "  \($0): search(type: ISSUE, query: $\($0), first: 0) { issueCount }\n" }.joined()
+            + "}"
+        let data = try await postGraphQL(document, variables: Dictionary(uniqueKeysWithValues: zip(aliases, chunk)), token: token)
+        let decoded = try decodeGraphQL(GraphQLCountsResponse.self, from: data)
+        if decoded.errors?.containsForbidden == true { throw GitHubAPIError.unauthorized }
+        return try aliases.map { alias in
+            guard let count = decoded.data?[alias]??.issueCount else {
+                throw GitHubAPIError.actionFailed(decoded.errors?.first?.message ?? "GitHub returned no count.")
+            }
+            return count
+        }
+    }
+
+    private static let countsPerRequest = 20
+
     private static let prBodiesQueryDocument = """
     query($ids: [ID!]!) {
       rateLimit { cost }
@@ -936,7 +977,7 @@ final class GitHubClient {
         case .created: return "author:@me"
         case .forMe:   return "review-requested:@me"
         case .inbox:   return "author:@me"   // Inbox derives from both; use author as a fallback
-        case .issues:  return "author:@me"   // Issues have no Done query; never reached
+        case .issues, .analytics:  return "author:@me"   // No Done query; never reached
         }
     }
 

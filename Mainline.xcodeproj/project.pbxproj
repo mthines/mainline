@@ -32,6 +32,8 @@
 		PC0000000000000000000019 /* UndoToastView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000001C /* UndoToastView.swift */; };
 		PC000000000000000000001B /* AttentionPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000001E /* AttentionPolicy.swift */; };
 		PC000000000000000000001C /* ScopeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000001F /* ScopeStore.swift */; };
+		PC0000000000000000000A02 /* AnalyticsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000000A02 /* AnalyticsStore.swift */; };
+		PC0000000000000000000A01 /* PRAnalytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000000A01 /* PRAnalytics.swift */; };
 		PC000000000000000000001D /* KeyboardShortcutsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000000020 /* KeyboardShortcutsView.swift */; };
 		PC0000000000000000000099 /* GlobalHotKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000000099 /* GlobalHotKey.swift */; };
 		/* OTel framework linkage */
@@ -77,6 +79,7 @@
 		PC00000000000000000000E3 /* IssueStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000000E3 /* IssueStore.swift */; };
 		PC00000000000000000000E4 /* IssuesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000000E4 /* IssuesSettingsView.swift */; };
 		PC00000000000000000000E5 /* IssuesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF00000000000000000000E5 /* IssuesView.swift */; };
+		PC0000000000000000000A03 /* AnalyticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF0000000000000000000A03 /* AnalyticsView.swift */; };
 		PC000000000000000000HK01 /* HookInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000HK01 /* HookInstaller.swift */; };
 		PC000000000000000000HK02 /* HookSettingsMerge.swift in Sources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000HK02 /* HookSettingsMerge.swift */; };
 		PC000000000000000000HK03 /* hooks in Resources */ = {isa = PBXBuildFile; fileRef = PF000000000000000000HK03 /* hooks */; };
@@ -111,6 +114,8 @@
 		PF000000000000000000001C /* UndoToastView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UndoToastView.swift; sourceTree = "<group>"; };
 		PF000000000000000000001E /* AttentionPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionPolicy.swift; sourceTree = "<group>"; };
 		PF000000000000000000001F /* ScopeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScopeStore.swift; sourceTree = "<group>"; };
+		PF0000000000000000000A02 /* AnalyticsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalyticsStore.swift; sourceTree = "<group>"; };
+		PF0000000000000000000A01 /* PRAnalytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PRAnalytics.swift; sourceTree = "<group>"; };
 		PF0000000000000000000020 /* KeyboardShortcutsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardShortcutsView.swift; sourceTree = "<group>"; };
 		PF0000000000000000000099 /* GlobalHotKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalHotKey.swift; sourceTree = "<group>"; };
 		/* OTel source file references */
@@ -152,6 +157,7 @@
 		PF00000000000000000000E3 /* IssueStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssueStore.swift; sourceTree = "<group>"; };
 		PF00000000000000000000E4 /* IssuesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssuesSettingsView.swift; sourceTree = "<group>"; };
 		PF00000000000000000000E5 /* IssuesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssuesView.swift; sourceTree = "<group>"; };
+		PF0000000000000000000A03 /* AnalyticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalyticsView.swift; sourceTree = "<group>"; };
 		PF000000000000000000HK01 /* HookInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HookInstaller.swift; sourceTree = "<group>"; };
 		PF000000000000000000HK02 /* HookSettingsMerge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HookSettingsMerge.swift; sourceTree = "<group>"; };
 		PF000000000000000000HK03 /* hooks */ = {isa = PBXFileReference; lastKnownFileType = folder; path = hooks; sourceTree = "<group>"; };
@@ -235,6 +241,8 @@
 				PF0000000000000000RATE01 /* RateLimit.swift */,
 				PF000000000000000000009A /* StackEngine.swift */,
 				PF000000000000000000001F /* ScopeStore.swift */,
+				PF0000000000000000000A02 /* AnalyticsStore.swift */,
+				PF0000000000000000000A01 /* PRAnalytics.swift */,
 				PF0000000000000000000099 /* GlobalHotKey.swift */,
 				OT00000000000000000000A1 /* TelemetryService.swift */,
 				IB000000000000000000000A1 /* InboxMuteEngine.swift */,
@@ -283,6 +291,7 @@
 				PF0000000000000000FF0008 /* ExperimentsSettingsView.swift */,
 				PF00000000000000000000E4 /* IssuesSettingsView.swift */,
 				PF00000000000000000000E5 /* IssuesView.swift */,
+				PF0000000000000000000A03 /* AnalyticsView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -408,6 +417,8 @@
 				PC0000000000000000000019 /* UndoToastView.swift in Sources */,
 				PC000000000000000000001B /* AttentionPolicy.swift in Sources */,
 				PC000000000000000000001C /* ScopeStore.swift in Sources */,
+				PC0000000000000000000A02 /* AnalyticsStore.swift in Sources */,
+				PC0000000000000000000A01 /* PRAnalytics.swift in Sources */,
 				PC000000000000000000001D /* KeyboardShortcutsView.swift in Sources */,
 				PC0000000000000000000099 /* GlobalHotKey.swift in Sources */,
 				IB000000000000000000000B1 /* InboxMuteEngine.swift in Sources */,
@@ -436,6 +447,7 @@
 				PC00000000000000000000E3 /* IssueStore.swift in Sources */,
 				PC00000000000000000000E4 /* IssuesSettingsView.swift in Sources */,
 				PC00000000000000000000E5 /* IssuesView.swift in Sources */,
+				PC0000000000000000000A03 /* AnalyticsView.swift in Sources */,
 				PC000000000000000000A901 /* PromptTemplate.swift in Sources */,
 				PC000000000000000000HK01 /* HookInstaller.swift in Sources */,
 				PC000000000000000000HK02 /* HookSettingsMerge.swift in Sources */,
